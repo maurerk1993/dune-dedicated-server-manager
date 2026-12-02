@@ -19,6 +19,18 @@ pub struct Item {
     pub tier: Option<u32>,
     #[serde(rename = "stackMax", default, skip_serializing_if = "Option::is_none")]
     pub stack_max: Option<u32>,
+    /// Search visibility, not proof that the game accepts a grant. Older catalogs omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<ItemAvailability>,
+    /// Historical display labels that resolve to the same canonical template ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemAvailability {
+    ReferenceOnly,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,12 +123,25 @@ pub fn search_items_in(all: &[Item], query: &str, limit: u32) -> Vec<Item> {
     let q = query.trim().to_lowercase();
     let cap = limit.clamp(1, 200) as usize;
     if q.is_empty() {
-        return all.iter().take(50.min(cap)).cloned().collect();
+        return all
+            .iter()
+            .filter(|item| item.availability != Some(ItemAvailability::ReferenceOnly))
+            .take(50.min(cap))
+            .cloned()
+            .collect();
     }
     let mut scored: Vec<(u32, &Item)> = all
         .iter()
         .filter_map(|item| {
-            let s = score_text(&q, &item.id, &item.name);
+            if item.availability == Some(ItemAvailability::ReferenceOnly)
+                && !item.id.eq_ignore_ascii_case(&q)
+            {
+                return None;
+            }
+            let mut s = score_text(&q, &item.id, &item.name);
+            for alias in &item.aliases {
+                s = s.max(score_text(&q, &item.id, alias));
+            }
             if s > 0 {
                 Some((s, item))
             } else {
@@ -304,10 +329,51 @@ mod tests {
     }
 
     #[test]
+    fn marked_entries_are_searchable_only_by_complete_id() {
+        let rows: Vec<Item> = serde_json::from_value(serde_json::json!([
+            {"id":"PolarPart", "name":"Polar Prototype", "category":"misc", "source":"Misc",
+             "availability":"referenceOnly"},
+            {"id":"PolarPartKit", "name":"Polar Prototype Kit", "category":"misc", "source":"Misc"}
+        ]))
+        .unwrap();
+        for query in ["", "Polar", "Prototype", "Polar Prototype"] {
+            let results = search_items_in(&rows, query, 1);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].id, "PolarPartKit");
+        }
+        let exact = search_items_in(&rows, "  polarPART  ", 1);
+        assert_eq!(exact[0].id, "PolarPart");
+        assert_eq!(
+            serde_json::to_value(&exact[0]).unwrap()["availability"],
+            "referenceOnly"
+        );
+        assert!(serde_json::to_value(&rows[1])
+            .unwrap()
+            .get("availability")
+            .is_none());
+    }
+
+    #[test]
     fn empty_query_returns_default_slice() {
         let r = search_items("", 50);
         assert!(!r.is_empty());
         assert!(r.len() <= 50);
+    }
+
+    #[test]
+    fn aliases_resolve_to_the_canonical_id_without_creating_a_second_item() {
+        let rows: Vec<Item> = serde_json::from_value(serde_json::json!([
+            {"id":"FixtureItem", "name":"Current Name", "category":"misc", "source":"Misc",
+             "aliases":["Former Name", "Other Former Name"], "gradeable":true, "tier":6, "stackMax":1}
+        ]))
+        .unwrap();
+        for query in ["fixtureITEM", "current", "former name"] {
+            let results = search_items_in(&rows, query, 10);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].id, "FixtureItem");
+            assert!(results[0].gradeable);
+        }
+        assert!(find_item_in(&rows, "Former Name").is_none()); // grants require a template ID
     }
 
     #[test]
@@ -330,5 +396,30 @@ mod tests {
     fn stackable_catalog_metadata_loads() {
         let item = find_item("AluminiumBar").expect("known stackable item");
         assert_eq!(item.stack_max, Some(500));
+    }
+
+    #[test]
+    fn blood_and_ice_picker_regression() {
+        // These are template lookups in the embedded catalog, never grant tests.
+        for (query, id) in [
+            ("The Beast's Tithe", "B1C4_Unique_Dirk1"),
+            ("Chromium Ingot", "ChromiumIngot"),
+            ("Thermal Stabilizer", "B1C4_ThermalNeutralizer"),
+            ("Clapper Mk2", "UniqueThumper_02"),
+            ("Clapper Mk3", "UniqueThumper_03"),
+        ] {
+            let matches = search_items(query, 30);
+            assert!(matches.iter().any(|item| item.id == id), "{query} -> {id}");
+        }
+        let unavailable = search_items("d_advancedstillsuit", 1);
+        assert_eq!(
+            unavailable[0].availability,
+            Some(ItemAvailability::ReferenceOnly)
+        );
+        assert!(search_items("advanced stillsuit", 200)
+            .iter()
+            .all(|item| item.id != unavailable[0].id));
+        let dirk = find_item("B1C4_Unique_Dirk1").unwrap();
+        assert!(!dirk.gradeable, "unique is not evidence of gradeability");
     }
 }

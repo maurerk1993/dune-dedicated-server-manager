@@ -154,9 +154,9 @@ jobs:
             Start-Sleep -Seconds (15 * $attempt)
           }
 
-      - name: Test dashboard layout preferences
+      - name: Test frontend behavior
         working-directory: app
-        run: npm run test:dashboard-layout
+        run: npm test
 
       - name: Download bundled dune-server-service binary
         uses: actions/download-artifact@v4

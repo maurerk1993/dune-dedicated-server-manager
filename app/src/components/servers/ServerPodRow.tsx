@@ -5,6 +5,7 @@ import { Flex, Text } from "@radix-ui/themes";
 import type { RemoteServerComponent } from "../../types/server";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { phaseTone } from "../../utils/remote-server";
+import { mapPodActionNotice, supportsPodActions } from "../../utils/map-pod-actions";
 import ActionButton from "../ui/ActionButton";
 import StatusPill from "../ui/StatusPill";
 
@@ -28,6 +29,7 @@ export default function ServerPodRow({
   onRestart,
 }: ServerPodRowProps) {
   const [open, setOpen] = useState(false);
+  const actionable = supportsPodActions(component);
   const tone = component.tone === "green"
     ? "ok"
     : component.tone === "amber"
@@ -67,21 +69,18 @@ export default function ServerPodRow({
             </Text>
           )}
           <Flex gap="2" mt="2" wrap="wrap">
-            <ActionButton
-              onClick={onRefreshLog}
-              busy={logBusy}
-              pendingLabel="Loading logs"
-            >
-              {logText ? "Refresh logs" : "View logs"}
-            </ActionButton>
-            <ActionButton
-              onClick={onRestart}
-              busy={restartBusy}
-              tone="danger"
-              pendingLabel="Restarting"
-            >
-              Restart
-            </ActionButton>
+            {actionable ? (
+              <>
+                <ActionButton onClick={onRefreshLog} busy={logBusy} pendingLabel="Loading logs">
+                  {logText ? "Refresh logs" : "View logs"}
+                </ActionButton>
+                <ActionButton onClick={onRestart} busy={restartBusy} tone="danger" pendingLabel="Restarting">
+                  Restart
+                </ActionButton>
+              </>
+            ) : (
+              <Text size="1" color="gray">{mapPodActionNotice}</Text>
+            )}
             {logText ? (
               <ActionButton onClick={() => void copyTextToClipboard(logText)}>
                 Copy logs

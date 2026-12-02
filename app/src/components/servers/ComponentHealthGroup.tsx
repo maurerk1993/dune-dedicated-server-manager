@@ -3,6 +3,7 @@ import { Badge, Box, Button, Flex, Text } from "@radix-ui/themes";
 import type { RemoteServerComponent } from "../../types/server";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { componentLogStateKey, isCriticalRestartComponent } from "../../utils/remote-server";
+import { mapPodActionNotice, supportsPodActions } from "../../utils/map-pod-actions";
 
 export type ComponentHealthGroupProps = {
   title: string;
@@ -44,6 +45,7 @@ export default function ComponentHealthGroup({
           const logText = logs[logKey];
           const busy = !!logBusy[logKey];
           const restarting = !!restartBusy[logKey];
+          const actionable = supportsPodActions(component);
           return (
             <details key={`${component.logKey}-${component.name}`} className="component-row">
               <summary className="component-summary">
@@ -61,7 +63,7 @@ export default function ComponentHealthGroup({
                       {component.summary}
                     </Text>
                   </Box>
-                  <Flex gap="2" style={{ flexShrink: 0 }}>
+                  {actionable && <Flex gap="2" style={{ flexShrink: 0 }}>
                     <Button
                       type="button"
                       size="1"
@@ -93,10 +95,11 @@ export default function ComponentHealthGroup({
                     >
                       {restarting ? "Restarting" : "Restart"}
                     </Button>
-                  </Flex>
+                  </Flex>}
                 </Flex>
               </summary>
               <Box className="component-body">
+                {!actionable ? <Text as="div" size="1" color="gray">{mapPodActionNotice}</Text> : null}
                 {component.details.length > 0 ? (
                   <ul className="component-details">
                     {component.details.map((detail) => (

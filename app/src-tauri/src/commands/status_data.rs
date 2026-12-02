@@ -740,6 +740,35 @@ mod tests {
     }
 
     #[test]
+    fn polar_sink_is_display_only_and_keeps_partition_telemetry_separate() {
+        let value = bg(
+            json!({"stop": false}),
+            json!({"servers": [
+                {"partitionMap":"PolarCap_1","partitionIndex":85,"phase":"Initializing","ready":false},
+                {"partitionMap":"Survival_1","partitionIndex":86,"phase":"Running","ready":true},
+                {"partitionMap":"Unrecognized_Zone","partitionIndex":87,"phase":"Running","ready":true}
+            ]}),
+        );
+        let stats = json!({"items": [
+            {"spec":{"area":{"partition":86,"map":"Survival_1"}},"status":{"runtime":{"players":3}}},
+            {"spec":{"area":{"partition":85,"map":"PolarCap_1"}},"status":{"runtime":{"players":0,"gamePhase":"PostLandscapePhysics"}}}
+        ]});
+        let snapshot = battlegroup_status_from_json_with_stats(&value, &stats).unwrap();
+        let rows = snapshot.server_stats;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].map, "Polar Sink #85");
+        assert_eq!(rows[0].raw_map, "PolarCap_1");
+        assert_eq!(rows[0].phase, "Initializing");
+        assert_eq!(rows[0].game_phase, "PostLandscapePhysics");
+        assert_eq!(rows[0].ready, "false");
+        assert_eq!(rows[0].players, "0");
+        assert_eq!(rows[1].map, "Hagga Basin #86");
+        assert_eq!(rows[1].players, "3");
+        assert_eq!(rows[2].map, "Unrecognized Zone #87");
+        assert!(rows[2].players.is_empty());
+    }
+
+    #[test]
     fn server_stats_merge_player_count_from_serverstats_crd() {
         // Mirrors the data shape gt_server_status.py reads: each ServerStats
         // CR has spec.area.partition matching the BG's partitionIndex, and

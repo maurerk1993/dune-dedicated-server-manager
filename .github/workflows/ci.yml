@@ -100,6 +100,13 @@ jobs:
       - name: Core API docs
         run: cargo doc -p dune-manager-core --no-deps
 
+      - name: Catalogue data regressions
+        run: python -B -m unittest discover -s scripts/tests -v
+
+      - name: Frontend regressions
+        working-directory: app
+        run: npm test
+
       - name: Frontend build
         working-directory: app
         run: npm run build
