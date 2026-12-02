@@ -6,6 +6,7 @@ import {
 import type { LogRow } from "../types/log";
 import type { RemoteServerComponent, RemoteServerRecord } from "../types/server";
 import { errorMessage } from "../utils/errors";
+import { supportsPodActions } from "../utils/map-pod-actions";
 import { log, sanitizeLogMessage } from "../utils/logging";
 import {
   componentLogStateKey,
@@ -38,6 +39,7 @@ export function useComponentActions({
     server: RemoteServerRecord,
     component: RemoteServerComponent,
   ) => {
+    if (!supportsPodActions(component)) return;
     const key = componentLogStateKey(server.id, component);
     setRemoteComponentLogBusy((busy) => ({ ...busy, [key]: true }));
     appendLogRow(log.info("remote.logs", `Refreshing ${component.name} logs.`, server.id));
@@ -69,6 +71,7 @@ export function useComponentActions({
     server: RemoteServerRecord,
     component: RemoteServerComponent,
   ) => {
+    if (!supportsPodActions(component)) return;
     if (isCriticalRestartComponent(component)) {
       const confirmed = window.confirm(
         `Restart ${component.name}? This can temporarily interrupt persistence, messaging, or active players.`,

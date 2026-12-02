@@ -1,5 +1,8 @@
 pub fn friendly_map_name(map: &str, fallback_name: &str) -> String {
     let normalized = map.to_ascii_lowercase();
+    if normalized == "polarcap_1" {
+        return "Polar Sink".to_string();
+    }
     if normalized == "survival_1" || fallback_name.contains("survival-1") {
         return "Hagga Basin".to_string();
     }

@@ -1,7 +1,8 @@
 import { useCallback } from "react";
-import { Flex, Text } from "@radix-ui/themes";
+import { Badge, Flex, Text } from "@radix-ui/themes";
 
 import { managementApi } from "../../services/management";
+import { findExactItem, isReferenceOnly, itemPickerLabel, itemSuggestions } from "../../utils/item-picker";
 import Combobox from "./Combobox";
 
 export type ItemComboboxProps = {
@@ -15,12 +16,7 @@ export default function ItemCombobox({ tunnelId, value, onChange }: ItemCombobox
     async (query: string) => {
       try {
         const rows = await managementApi.searchItems(tunnelId, query, 30);
-        return [...rows].sort((a, b) =>
-          (a.name || a.id).localeCompare(b.name || b.id, undefined, {
-            sensitivity: "base",
-            numeric: true,
-          }),
-        );
+        return itemSuggestions(rows, query);
       } catch {
         return [];
       }
@@ -33,8 +29,8 @@ export default function ItemCombobox({ tunnelId, value, onChange }: ItemCombobox
       if (!id) return null;
       try {
         const rows = await managementApi.searchItems(tunnelId, id, 5);
-        const hit = rows.find((it) => it.id === id);
-        return hit ? `${hit.name}  ·  ${hit.id}` : id;
+        const hit = findExactItem(rows, id);
+        return hit ? itemPickerLabel(hit) : id;
       } catch {
         return id;
       }
@@ -48,15 +44,22 @@ export default function ItemCombobox({ tunnelId, value, onChange }: ItemCombobox
       onChange={onChange}
       loadOptions={loadOptions}
       getOptionValue={(it) => it.id}
+      isOptionDisabled={isReferenceOnly}
       resolveLabel={resolveLabel}
       renderOption={(it) => (
-        <Flex justify="between" gap="2">
-          <Text size="2">{it.name}</Text>
-          <Text size="1" color="gray" className="mono">{it.id}</Text>
+        <Flex direction="column" align="start" gap="1">
+          <Text size="2">{it.name || it.id}</Text>
+          {it.name && it.name !== it.id ? <Text size="1" color="gray" className="mono">{it.id}</Text> : null}
+          {isReferenceOnly(it) ? (
+            <Flex gap="1" align="center" wrap="wrap">
+              <Badge color="amber">Reference only</Badge>
+              <Text size="1">Internal or deprecated; not offered for grants.</Text>
+            </Flex>
+          ) : null}
         </Flex>
       )}
       placeholder="Pick an item..."
-      searchPlaceholder="Search items..."
+      searchPlaceholder="Search by name or internal ID…"
     />
   );
 }

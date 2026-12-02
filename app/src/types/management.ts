@@ -115,6 +115,8 @@ export type ItemDto = {
   name: string;
   category: string;
   source: string;
+  availability?: "referenceOnly";
+  aliases?: string[];
   gradeable?: boolean;
   tier?: number | null;
   stackMax?: number | null;

@@ -30,7 +30,9 @@ import type {
   SpecializationTrackDto,
 } from "../../types/management";
 import { formatTime } from "../../utils/formatting";
+import { findExactItem, isReferenceOnly } from "../../utils/item-picker";
 import Combobox from "./Combobox";
+import ItemCombobox from "./ItemCombobox";
 
 export type AdminTabPrefill = {
   commandId: string;
@@ -253,7 +255,7 @@ export default function AdminTab({ tunnelId, prefill, onPrefillConsumed }: Admin
     (async () => {
       try {
         const matches = await managementApi.searchItems(tunnelId, itemId, 10);
-        const hit = matches.find((item) => item.id === itemId) ?? null;
+        const hit = findExactItem(matches, itemId) ?? null;
         if (cancelled) return;
         setSelectedItem(hit);
         if (!hit?.gradeable) {
@@ -289,7 +291,7 @@ export default function AdminTab({ tunnelId, prefill, onPrefillConsumed }: Admin
           throw new Error("Pick an item before granting a Grade.");
         }
         const matches = await managementApi.searchItems(tunnelId, itemId, 10);
-        const item = matches.find((row) => row.id === itemId);
+        const item = findExactItem(matches, itemId);
         if (!item?.gradeable) {
           throw new Error("The selected item does not support Grades.");
         }
@@ -753,10 +755,18 @@ function ItemCatalogPanel({ tunnelId }: { tunnelId: string }) {
         ) : null}
       </Flex>
       <Text size="1" color="gray">
-        Review catalog updates before they affect Grant Item searches or graded item grants.
+        Grant Item and Welcome Packages search the active catalog. Internal or deprecated entries
+        marked as reference only can be looked up by exact ID, but cannot be picked for grants.
       </Text>
 
       {status ? <CatalogStatusSummary status={status} /> : null}
+      {status?.active.source === "override" ? (
+        <Text size="1" color="amber" as="p" mt="2">
+          Your saved override takes priority over the service’s bundled catalog, even after a service
+          update. Check for catalog updates to review the differences before applying anything.
+          To use the bundled catalog instead, export the current catalog first if you want to keep a copy.
+        </Text>
+      ) : null}
 
       <Flex mt="3" gap="2" align="center" wrap="wrap">
         <Button size="1" onClick={() => void checkForUpdates()} disabled={busy !== null}>
@@ -828,7 +838,7 @@ function ItemCatalogPanel({ tunnelId }: { tunnelId: string }) {
             </Button>
           </Flex>
 
-          <CatalogDiffTable diff={diff} tab={tab} />
+          <CatalogDiffTable key={`${tab}:${diff.current.catalogHash}:${diff.candidate.catalogHash}`} diff={diff} tab={tab} />
 
           {hasRemovals ? (
             <Flex mt="3" gap="2" align="center">
@@ -881,8 +891,8 @@ function ItemCatalogPanel({ tunnelId }: { tunnelId: string }) {
         <AlertDialog.Content maxWidth="440px">
           <AlertDialog.Title>Revert item catalog?</AlertDialog.Title>
           <AlertDialog.Description size="2">
-            This removes the local catalog override from this server service. Grant Item will use
-            the bundled catalog again.
+            This removes the saved override. Grant Item and Welcome Packages will use the catalog
+            bundled with the installed management service. Saved package item IDs will not be changed.
           </AlertDialog.Description>
           <Flex gap="2" mt="4" justify="end">
             <AlertDialog.Cancel>
@@ -904,6 +914,9 @@ function CatalogStatusSummary({ status }: { status: ItemCatalogStatusDto }) {
   return (
     <Flex mt="3" gap="2" wrap="wrap">
       <CatalogMetric label="Active items" value={status.active.itemCount} />
+      {status.active.source === "override" ? (
+        <CatalogMetric label="Bundled items" value={status.bundled.itemCount} />
+      ) : null}
       <CatalogMetric label="Supports Grades" value={status.active.gradeableCount} />
       <CatalogMetric label="Stackable" value={status.active.stackableCount} />
       <CatalogMetric label="Hash" value={shortHash(status.active.catalogHash)} />
@@ -950,8 +963,20 @@ function CatalogMetric({ label, value }: { label: string; value: number | string
 
 function CatalogDiffTable({ diff, tab }: { diff: ItemCatalogDiffDto; tab: CatalogReviewTab }) {
   const rows = tab === "added" ? diff.added : tab === "removed" ? diff.removed : diff.changed;
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
+  const pageCount = Math.ceil(rows.length / pageSize);
+  const pagedRows = rows.slice(page * pageSize, (page + 1) * pageSize);
   const empty = rows.length === 0;
   return (
+    <>
+    {pageCount > 1 && (
+      <Flex align="center" gap="2" mt="2" wrap="wrap">
+        <Button size="1" variant="soft" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button>
+        <Text size="1" aria-live="polite">Page {page + 1} of {pageCount}</Text>
+        <Button size="1" variant="soft" disabled={page + 1 === pageCount} onClick={() => setPage(page + 1)}>Next</Button>
+      </Flex>
+    )}
     <Table.Root variant="surface" size="1" mt="2">
       <Table.Header>
         <Table.Row>
@@ -971,11 +996,11 @@ function CatalogDiffTable({ diff, tab }: { diff: ItemCatalogDiffDto; tab: Catalo
             </Table.Cell>
           </Table.Row>
         ) : tab === "changed" ? (
-          (rows as ItemCatalogChangeDto[]).map((change) => (
+          (pagedRows as ItemCatalogChangeDto[]).map((change) => (
             <CatalogChangeTableRow key={change.id} change={change} />
           ))
         ) : (
-          (rows as ItemDto[]).map((item, index) => (
+          (pagedRows as ItemDto[]).map((item, index) => (
             <CatalogItemTableRow
               key={`${item.id}-${item.category}-${item.source}-${index}`}
               item={item}
@@ -984,6 +1009,7 @@ function CatalogDiffTable({ diff, tab }: { diff: ItemCatalogDiffDto; tab: Catalo
         )}
       </Table.Body>
     </Table.Root>
+    </>
   );
 }
 
@@ -1038,6 +1064,8 @@ function CatalogItemBadges({ item }: { item: ItemDto }) {
   return (
     <Flex gap="1" wrap="wrap">
       {item.gradeable ? <Badge color="amber">supports Grades</Badge> : null}
+      {isReferenceOnly(item) ? <Badge color="amber">reference only</Badge> : null}
+      {item.aliases?.length ? <Text size="1" color="gray">Also known as: {item.aliases.join(", ")}</Text> : null}
       {item.tier ? <Badge color="gray">tier {item.tier}</Badge> : null}
       {item.stackMax ? <Badge color="gray">stack {item.stackMax}</Badge> : null}
     </Flex>
@@ -1356,6 +1384,8 @@ function FieldInput({
             onPick={onChange}
             templates={vehicleTemplates}
           />
+        ) : comboKind === "items" ? (
+          <ItemCombobox value={stringValue(value)} onChange={onChange} tunnelId={tunnelId} />
         ) : comboKind ? (
           <CommandCombobox kind={comboKind} value={value} onPick={onChange} tunnelId={tunnelId} />
         ) : (
@@ -1479,7 +1509,7 @@ function CommandCombobox({
   onPick,
   tunnelId,
 }: {
-  kind: ComboboxKind;
+  kind: Exclude<ComboboxKind, "items">;
   value: unknown;
   onPick: (v: unknown) => void;
   tunnelId: string;
@@ -1489,9 +1519,6 @@ function CommandCombobox({
   const loadOptions = useCallback(
     async (query: string) => {
       try {
-        if (kind === "items") {
-          return sortCommandOptions(kind, await managementApi.searchItems(tunnelId, query, 30));
-        }
         if (kind === "vehicles") {
           return sortCommandOptions(kind, await managementApi.searchVehicles(tunnelId, query, 30));
         }
@@ -1510,11 +1537,6 @@ function CommandCombobox({
     async (id: string): Promise<string | null> => {
       if (!id) return null;
       try {
-        if (kind === "items") {
-          const r = await managementApi.searchItems(tunnelId, id, 5);
-          const hit = r.find((it) => it.id === id);
-          return hit ? `${hit.name}  ·  ${hit.id}` : id;
-        }
         if (kind === "players") {
           const r = await managementApi.searchPlayers(tunnelId, id, 5);
           const hit = r.find((p) => p.flsId === id);
@@ -1539,25 +1561,6 @@ function CommandCombobox({
     [kind, tunnelId],
   );
 
-  if (kind === "items") {
-    return (
-      <Combobox
-        value={strVal}
-        onChange={onPick}
-        loadOptions={loadOptions}
-        getOptionValue={(it: any) => it.id}
-        resolveLabel={resolveLabel}
-        renderOption={(it: any) => (
-          <Flex justify="between" gap="2">
-            <Text size="2">{it.name}</Text>
-            <Text size="1" color="gray" className="mono">{it.id}</Text>
-          </Flex>
-        )}
-        placeholder="Pick an item…"
-        searchPlaceholder="Search items…"
-      />
-    );
-  }
   if (kind === "vehicles") {
     return (
       <Combobox

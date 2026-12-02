@@ -7,6 +7,7 @@ export type ComboboxProps<T> = {
   loadOptions: (query: string) => Promise<T[]>;
   getOptionValue: (option: T) => string;
   renderOption: (option: T) => ReactNode;
+  isOptionDisabled?: (option: T) => boolean;
   /** Resolve the friendly label for the current value (e.g. fetch the item name). */
   resolveLabel?: (value: string) => Promise<string | null>;
   placeholder?: string;
@@ -22,6 +23,7 @@ export default function Combobox<T>({
   loadOptions,
   getOptionValue,
   renderOption,
+  isOptionDisabled,
   resolveLabel,
   placeholder = "(none)",
   searchPlaceholder = "Search…",
@@ -153,6 +155,7 @@ export default function Combobox<T>({
                 <button
                   key={getOptionValue(option)}
                   type="button"
+                  disabled={isOptionDisabled?.(option)}
                   className="combobox-option"
                   onClick={() => pick(option)}
                 >

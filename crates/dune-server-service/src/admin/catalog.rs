@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{anyhow, Result};
 use chrono::Utc;
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -20,8 +21,15 @@ const ALLOWED_KEYS: &[&str] = &[
     "gradeable",
     "tier",
     "stackMax",
+    "availability",
+    "aliases",
 ];
 const MAX_CATALOG_ITEMS: usize = 20_000;
+
+// The bundle cannot change during the process lifetime. Do not sort, serialize
+// and hash thousands of bundled rows for every keystroke in the search picker.
+static BUNDLED_SUMMARY: Lazy<CatalogSummary> =
+    Lazy::new(|| summarize_catalog("bundled", data::items()));
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,8 +102,7 @@ pub struct ActiveCatalog {
 }
 
 pub fn active_catalog(store: &Store) -> Result<ActiveCatalog> {
-    let bundled = bundled_items();
-    let bundled_summary = summarize_catalog("bundled", &bundled);
+    let bundled_summary = BUNDLED_SUMMARY.clone();
     let override_json = store.get_config(OVERRIDE_JSON_KEY)?;
     let override_meta = store
         .get_config(OVERRIDE_META_JSON_KEY)?
@@ -118,7 +125,7 @@ pub fn active_catalog(store: &Store) -> Result<ActiveCatalog> {
             Err(err) => {
                 tracing::warn!(error = %err, "item catalog override is invalid; using bundled catalog");
                 return Ok(ActiveCatalog {
-                    items: bundled,
+                    items: bundled_items(),
                     status: CatalogStatus {
                         active: bundled_summary.clone(),
                         bundled: bundled_summary,
@@ -131,7 +138,7 @@ pub fn active_catalog(store: &Store) -> Result<ActiveCatalog> {
     }
 
     Ok(ActiveCatalog {
-        items: bundled,
+        items: bundled_items(),
         status: CatalogStatus {
             active: bundled_summary.clone(),
             bundled: bundled_summary,
@@ -397,6 +404,12 @@ fn validate_item(item: &Item, idx: usize) -> Result<()> {
     if item.source.trim().is_empty() {
         return Err(anyhow!("catalog row {row} ({}) has empty source", item.id));
     }
+    if item.aliases.len() > 32 || item.aliases.iter().any(|alias| alias.trim().is_empty()) {
+        return Err(anyhow!(
+            "catalog row {row} ({}) has invalid aliases (maximum 32 nonempty labels)",
+            item.id
+        ));
+    }
     if item.tier == Some(0) {
         return Err(anyhow!(
             "catalog row {row} ({}) has invalid tier 0",
@@ -460,6 +473,12 @@ fn changed_fields(before: &Item, after: &Item) -> Vec<String> {
     }
     if before.stack_max != after.stack_max {
         fields.push("stackMax".to_string());
+    }
+    if before.availability != after.availability {
+        fields.push("availability".to_string());
+    }
+    if before.aliases != after.aliases {
+        fields.push("aliases".to_string());
     }
     fields
 }
@@ -547,6 +566,8 @@ mod tests {
             gradeable: false,
             tier: None,
             stack_max: Some(1),
+            availability: None,
+            aliases: Vec::new(),
         });
 
         let diff = diff_catalog(&[current, vec![removed]].concat(), &candidate, None, None);
@@ -573,6 +594,51 @@ mod tests {
         let active = active_catalog(&store).unwrap();
         assert_eq!(active.status.active.source, "bundled");
         assert!(active.status.override_error.is_some());
+    }
+
+    #[test]
+    fn old_override_stays_active_until_operator_applies_reviewed_catalog() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let old = serde_json::json!([
+            {"id":"T6_Augment_Acuracy1", "name":"Augment", "category":"weapons", "source":"Augments",
+             "gradeable":true, "tier":6, "stackMax":1},
+            {"id":"AluminiumBar", "name":"Bar", "category":"resources", "source":"Resources", "stackMax":500},
+            {"id":"FixturePart", "name":"Legacy Label", "category":"misc", "source":"Misc"}
+        ]);
+        store
+            .set_config(OVERRIDE_JSON_KEY, &old.to_string())
+            .unwrap();
+        let mut next = old.clone();
+        next[2]["availability"] = serde_json::json!("referenceOnly");
+        next[2]["aliases"] = serde_json::json!(["Former Fixture"]);
+        let (diff, _) = diff_active_catalog(&store, &next, None, None).unwrap();
+        assert_eq!(diff.current.source, "active");
+        assert_eq!(diff.current.item_count, 3);
+        assert_eq!(diff.changed.len(), 1);
+        assert_eq!(diff.changed[0].fields, ["availability", "aliases"]);
+        assert_eq!(status(&store).unwrap().active.source, "override");
+        assert_eq!(
+            store.get_config(OVERRIDE_JSON_KEY).unwrap().as_deref(),
+            Some(old.to_string().as_str())
+        );
+
+        apply_catalog(&store, &next, None, None, false).unwrap();
+        let active = active_catalog(&store).unwrap();
+        assert!(data::search_items_in(&active.items, "Former Fixture", 5).is_empty());
+        let found = data::search_items_in(&active.items, "fixturepart", 1);
+        assert_eq!(
+            found[0].availability,
+            Some(data::ItemAvailability::ReferenceOnly)
+        );
+        let exported = export_active_catalog(&store).unwrap();
+        let parsed = parse_and_validate_catalog_json(&exported.catalog_json).unwrap();
+        assert_eq!(
+            data::find_item_in(&parsed, "fixturepart").unwrap().aliases,
+            ["Former Fixture"]
+        );
+
+        next[2]["availability"] = serde_json::json!("newUncheckedValue");
+        assert!(diff_active_catalog(&store, &next, None, None).is_err());
     }
 
     fn temp_store_path() -> std::path::PathBuf {
