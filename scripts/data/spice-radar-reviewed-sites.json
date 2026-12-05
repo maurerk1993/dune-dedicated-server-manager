@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "layouts": [
+    {
+      "build": "2196818-0-shipping",
+      "layout": 0,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [0, 0],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I8", "subcell": [2, 3] },
+        { "sector": "H5", "subcell": [2, 2] },
+        { "sector": "F1", "subcell": [3, 2] },
+        { "sector": "F5", "subcell": [3, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 1,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [1, 1],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I1", "subcell": [3, 3] },
+        { "sector": "I3", "subcell": [2, 2] },
+        { "sector": "I8", "subcell": [2, 3] },
+        { "sector": "G5", "subcell": [3, 0] },
+        { "sector": "F1", "subcell": [2, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 2,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [1, 1],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I2", "subcell": [3, 3] },
+        { "sector": "I5", "subcell": [3, 2] },
+        { "sector": "I9", "subcell": [1, 3] },
+        { "sector": "G1", "subcell": [4, 1] },
+        { "sector": "G8", "subcell": [3, 1] },
+        { "sector": "F4", "subcell": [2, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 3,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [0, 0],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "H2", "subcell": [3, 2] },
+        { "sector": "H8", "subcell": [3, 1] },
+        { "sector": "G4", "subcell": [4, 2] },
+        { "sector": "F3", "subcell": [1, 2] },
+        { "sector": "F9", "subcell": [1, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 4,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [-1, 1],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I3", "subcell": [2, 3] },
+        { "sector": "I9", "subcell": [3, 1] },
+        { "sector": "H5", "subcell": [3, 1] },
+        { "sector": "F1", "subcell": [3, 2] },
+        { "sector": "F9", "subcell": [2, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 6,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [0, 0],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I5", "subcell": [2, 2] },
+        { "sector": "H2", "subcell": [3, 2] },
+        { "sector": "H8", "subcell": [3, 1] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 8,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [0, 0],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I7", "subcell": [4, 3] },
+        { "sector": "F1", "subcell": [4, 3] },
+        { "sector": "F4", "subcell": [4, 2] },
+        { "sector": "F8", "subcell": [2, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 9,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [0, 0],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I1", "subcell": [4, 3] },
+        { "sector": "I9", "subcell": [1, 3] },
+        { "sector": "F1", "subcell": [3, 2] },
+        { "sector": "F6", "subcell": [1, 2] },
+        { "sector": "F8", "subcell": [3, 3] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 10,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [1, 1],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I3", "subcell": [1, 3] },
+        { "sector": "I9", "subcell": [2, 2] },
+        { "sector": "H4", "subcell": [2, 2] },
+        { "sector": "G1", "subcell": [2, 1] },
+        { "sector": "F8", "subcell": [2, 3] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 11,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "surveyTieBreakCm": [0, 0],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I2", "subcell": [3, 2] },
+        { "sector": "I4", "subcell": [4, 2] },
+        { "sector": "I7", "subcell": [3, 2] },
+        { "sector": "H9", "subcell": [2, 1] },
+        { "sector": "F1", "subcell": [3, 2] },
+        { "sector": "F5", "subcell": [2, 2] }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 5,
+      "allLargeSitesReviewed": true,
+      "activityModel": "boundedUniverseClock",
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "largeSites": [
+        { "sector": "I2", "positionCm": [-914400, -1117600, -4144] },
+        { "sector": "I5", "positionCm": [-101600, -1016000, -4144] },
+        { "sector": "I9", "positionCm": [1016000, -1117600, -4144] },
+        { "sector": "F5", "positionCm": [0, -304800, -4144] },
+        { "sector": "F7", "positionCm": [609600, -304800, -4144], "verifiedFieldId": "9205150290947951936" }
+      ]
+    },
+    {
+      "build": "2196818-0-shipping",
+      "layout": 7,
+      "allLargeSitesReviewed": true,
+      "sectorBoundsCm": [-1270000, -1270000, 1168400, 1168400],
+      "activityModel": "boundedUniverseClock",
+      "largeSites": [
+        { "sector": "I1", "reuseSectorFromLayout": 9 },
+        { "sector": "I9", "reuseSectorFromLayout": 2 },
+        { "sector": "F3", "reuseSectorFromLayout": 3 },
+        { "sector": "F9", "reuseSectorFromLayout": 3 }
+      ]
+    }
+  ]
+}

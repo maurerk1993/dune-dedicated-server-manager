@@ -15,6 +15,7 @@ import type {
   RemoteServerStatus,
 } from "../types/server";
 import type { CustomTunnelStartRequest, ServerTunnelStartRequest, ServerTunnelStatus } from "../types/tunnel";
+import type { SpiceRadarSnapshot } from "../utils/spice-radar";
 
 type RemoteActionRequest = {
   serverType: RemoteServerKind;
@@ -63,6 +64,10 @@ export async function detectRemoteUbuntuServers(
 
 export async function getRemoteServerStatus(request: RemoteActionRequest): Promise<RemoteServerStatus> {
   return invoke<RemoteServerStatus>("remote_server_status", { request });
+}
+
+export function getRemoteSpiceRadar(request: RemoteActionRequest): Promise<SpiceRadarSnapshot> {
+  return invoke<SpiceRadarSnapshot>("remote_spice_radar", { request });
 }
 
 export async function getRemoteServerComponents(

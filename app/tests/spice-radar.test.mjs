@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { acceptRadar, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
+
+const now = Date.UTC(2030, 0, 1);
+const iso = n => new Date(n).toISOString();
+const pit = { id: "test-pit", state: "active", x: 0.50, y: 0.40, activityKey: "test-event" };
+const snapshot = (changes = {}) => ({ collectedAt: iso(now), layoutKey: "sample-cycle", layoutLabel: "Sample", validUntil: iso(now + 86400000), note: null, pits: [pit], ...changes });
+
+test("field units stay exact and are shown only for a confirmed active field", () => {
+  assert.equal(radarRemaining({...pit, remainingResourceUnits:"9007199254740993"}, "en-US"), "9,007,199,254,740,993");
+  for (const value of [undefined, null, 1200, "", "001", "-1", "3.5", "oops"]) {
+    assert.equal(radarRemaining({...pit, remainingResourceUnits:value}), null);
+  }
+  for (const state of ["inactive", "unknown"]) {
+    assert.equal(radarRemaining({...pit, state, remainingResourceUnits:"1000"}), null);
+  }
+});
+
+test("grid orientation and edge coordinates match the Deep Desert sectors", () => {
+  for (const [x, y, sector] of [[0, 0, "I1"], [1, 0, "I9"], [0, 1, "A1"], [1, 1, "A9"], [0.5, 0.4, "F5"]]) {
+    assert.equal(radarSector({ x, y }), sector);
+  }
+});
+test("rotation, age and invalid timestamps expire a reading", () => {
+  const expiring = snapshot({validUntil:iso(now+20)});
+  assert.equal(radarDeadline(expiring),now+20);
+  assert.ok(!radarFresh(expiring,now+20));
+  assert.ok(!radarFresh(snapshot(),now+RADAR_MAX_AGE_MS));
+  for (const bad of [snapshot({validUntil:"bad"}),snapshot({collectedAt:"bad"}), snapshot({collectedAt:iso(now+3600000)})]) {
+    assert.throws(()=>acceptRadar(null,bad,now));
+  }
+});
+test("unknown layout cannot leak previous pins and malformed coordinates cannot turn into real sites", () => {
+  const reading = acceptRadar(null,snapshot(),now);
+  const empty = acceptRadar(reading,snapshot({layoutKey:null,pits:[]}),now);
+  assert.equal(empty.snapshot.pits.length,0);
+  assert.equal(empty.firstSeen.size,0);
+  for(const invalid of [snapshot({layoutKey:null}),snapshot({validUntil:null}),snapshot({pits:[{...pit,x:1.01}]}),snapshot({pits:[pit,pit]}),snapshot({pits:[{...pit,state:"offline"}]})]){
+    assert.throws(()=>acceptRadar(null,invalid,now));
+  }
+});
+test("first observed time is local, continuous, and scoped to the event and rotation", () => {
+  const first = acceptRadar(null,snapshot(),now);
+  const next = snapshot({collectedAt:iso(now+60000)});
+  assert.equal(acceptRadar(first,next,now+60000).firstSeen.get(pit.id),now);
+  for(const change of [{layoutKey:"new-cycle"}, {pits:[{...pit,activityKey:"different-event"}]}]){
+    assert.equal(acceptRadar(first,{...next,...change},now+60000).firstSeen.get(pit.id),now+60000);
+  }
+  for(const state of ["unknown","inactive"]){
+    const lost = acceptRadar(first,snapshot({pits:[{...pit,state}]}),now);
+    assert.equal(lost.firstSeen.size,0);
+    assert.equal(acceptRadar(lost,next,now+60000).firstSeen.get(pit.id),now+60000);
+  }
+  const delayed = now+RADAR_MAX_AGE_MS+1;
+  assert.equal(acceptRadar(first,snapshot({collectedAt:iso(delayed)}),delayed).firstSeen.get(pit.id),delayed);
+});
+test("simultaneous checks share a read for their target and a failed read can retry", async () => {
+  const check = singleFlightRadar();
+  let calls=0, finish;
+  const request=()=>{calls++; return new Promise(resolve=>{finish=resolve;});};
+  const a=check("first",request), b=check("first",request);
+  assert.equal(a,b);
+  await Promise.resolve();
+  assert.equal(calls,1);
+  assert.equal(await check("different",async()=>"other"),"other");
+  finish("done");
+  assert.equal(await a,"done");
+  await assert.rejects(check("first",async()=>{throw Error("failed");}));
+  assert.equal(await check("first",async()=>"recovered"),"recovered");
+});

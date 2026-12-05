@@ -20,10 +20,11 @@ use crate::commands::{
     ms_search_xp_event_tags, ms_set_config, ms_set_specialization_level, ms_specialization,
     ms_trigger_run, ms_welcome_grant_retry, ms_welcome_grants, ms_welcome_whisper,
     record_operation_log, remote_component_log_tail, remote_server_components,
-    remote_server_status, restart_management_service, restart_remote_battlegroup,
-    restart_remote_component, server_tunnel_status, start_custom_tunnel, start_remote_battlegroup,
-    start_server_tunnel, stop_all_tunnels, stop_remote_battlegroup, stop_server_tunnel,
-    uninstall_management_service, write_item_catalog_export,
+    remote_server_status, remote_spice_radar, restart_management_service,
+    restart_remote_battlegroup, restart_remote_component, server_tunnel_status,
+    start_custom_tunnel, start_remote_battlegroup, start_server_tunnel, stop_all_tunnels,
+    stop_remote_battlegroup, stop_server_tunnel, uninstall_management_service,
+    write_item_catalog_export,
 };
 use crate::state::TunnelRegistry;
 
@@ -56,6 +57,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             remote_server_status,
+            remote_spice_radar,
             remote_server_components,
             start_server_tunnel,
             start_custom_tunnel,

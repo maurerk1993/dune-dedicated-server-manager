@@ -16,6 +16,7 @@ import StatusPill from "../ui/StatusPill";
 import ServerAutoRefreshControl from "./ServerAutoRefreshControl";
 import ServerDashboard from "./ServerDashboard";
 import ServerMaps from "./ServerMaps";
+import ServerSpiceRadar from "./ServerSpiceRadar";
 import ServerPods from "./ServerPods";
 import AdminTab, { type AdminTabPrefill } from "../management/AdminTab";
 import AutomatedTasksTab from "../management/AutomatedTasksTab";
@@ -163,6 +164,7 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
                   <Tabs.Trigger value="tasks">Automated tasks</Tabs.Trigger>
                 </>
               ) : null}
+              <Tabs.Trigger value="spice-radar">Spice Radar</Tabs.Trigger>
             </Tabs.List>
             <div ref={setLayoutResetTarget} className="dashboard-reset-slot" />
           </div>
@@ -208,6 +210,9 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
               onRefreshLog={onRefreshComponentLog}
               onRestart={onRestartComponent}
             />
+          </Tabs.Content>
+          <Tabs.Content value="spice-radar" className="server-detail-tab-content">
+            {sub === "spice-radar" && <ServerSpiceRadar server={server} />}
           </Tabs.Content>
           {managementReady ? (
             <>

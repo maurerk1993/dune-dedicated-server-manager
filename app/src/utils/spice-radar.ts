@@ -1,0 +1,79 @@
+export const RADAR_POLL_MS = 60_000;
+export const RADAR_MAX_AGE_MS = 90_000;
+export const RADAR_ROWS = "IHGFEDCBA";
+
+export type SpicePit = {
+  id: string;
+  x: number; // Fraction across the map, west to east.
+  y: number; // Fraction down the map, north to south.
+  state: "active" | "inactive" | "unknown";
+  activityKey?: string | null;
+  remainingResourceUnits?: string | null;
+};
+
+export type SpiceRadarSnapshot = {
+  collectedAt: string;
+  layoutKey: string | null; // Identifies the cycle as well as the layout.
+  layoutLabel: string | null;
+  validUntil: string | null; // Rotation boundary, not the next refresh time.
+  note: string | null;
+  pits: SpicePit[];
+};
+
+export type RadarReading = { snapshot: SpiceRadarSnapshot; firstSeen: Map<string, number> };
+
+const fraction = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1;
+const index = (fraction: number) => Math.min(8, Math.floor(fraction * 9));
+export function radarSector(pit: Pick<SpicePit, "x" | "y">) {
+  return RADAR_ROWS[index(pit.y)] + (index(pit.x) + 1);
+}
+
+/** Keep the database's integer exact and don't imply a harvest yield or a worm-threat percentage. */
+export function radarRemaining(pit: SpicePit, locale?: string) {
+  const value = pit.remainingResourceUnits;
+  return pit.state === "active" && typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value)
+    ? BigInt(value).toLocaleString(locale) : null;
+}
+
+export function radarDeadline(snapshot: SpiceRadarSnapshot) {
+  const lastCheck = Date.parse(snapshot.collectedAt) + RADAR_MAX_AGE_MS;
+  return snapshot.validUntil === null ? lastCheck : Math.min(lastCheck, Date.parse(snapshot.validUntil));
+}
+
+export function radarFresh(snapshot: SpiceRadarSnapshot, now: number) {
+  return Date.parse(snapshot.collectedAt) <= now + 5_000 && now < radarDeadline(snapshot);
+}
+
+/** A failed/incomplete read can never turn a previously active pit gray. */
+export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarSnapshot, now: number): RadarReading {
+  if (!radarFresh(snapshot, now)) throw new Error("Expired radar snapshot");
+  if (!Array.isArray(snapshot.pits) || ((!snapshot.layoutKey || !snapshot.validUntil) && snapshot.pits.length) ||
+      new Set(snapshot.pits.map(p => p.id)).size !== snapshot.pits.length ||
+      snapshot.pits.some(p => !p.id || !fraction(p.x) || !fraction(p.y) || !["active", "inactive", "unknown"].includes(p.state))) {
+    throw new Error("Invalid radar snapshot");
+  }
+  const sampledAt = Date.parse(snapshot.collectedAt);
+  const continuous = previous && snapshot.layoutKey && previous.snapshot.layoutKey === snapshot.layoutKey &&
+    radarFresh(previous.snapshot, sampledAt) && sampledAt >= Date.parse(previous.snapshot.collectedAt);
+  const firstSeen = new Map<string, number>();
+  for (const pit of snapshot.pits) {
+    if (pit.state !== "active") continue;
+    const old = continuous ? previous.snapshot.pits.find(p => p.id === pit.id) : undefined;
+    const since = old?.state === "active" && old.activityKey === pit.activityKey
+      ? previous?.firstSeen.get(pit.id) : undefined;
+    firstSeen.set(pit.id, since ?? sampledAt);
+  }
+  return { snapshot, firstSeen };
+}
+
+/** Coalesce manual, automatic and remount requests. Entries contain only pending work. */
+export function singleFlightRadar<T>() {
+  const pending = new Map<string, Promise<T>>();
+  return (target: string, fetch: () => Promise<T>) => {
+    const current = pending.get(target);
+    if (current) return current;
+    const next = Promise.resolve().then(fetch).finally(() => pending.delete(target));
+    pending.set(target, next);
+    return next;
+  };
+}

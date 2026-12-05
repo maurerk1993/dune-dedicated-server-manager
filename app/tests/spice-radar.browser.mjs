@@ -1,0 +1,55 @@
+// Against the local Vite dev server only. This isolated page has no desktop bridge.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
+const browser = await chromium.launch({ channel: "msedge", headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 720, height: 820 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  const url = new URL("/tests/spice-radar.html", process.env.VITE_TEST_URL || "http://127.0.0.1:1420");
+  assert.equal(url.hostname, "127.0.0.1");
+  await page.clock.install();
+  await page.goto(url.href);
+  const active = page.getByRole("button", {name:"F5, large spice pit, Active", exact:true});
+  await active.waitFor();
+  assert.equal(await page.evaluate(() => window.reads),1,"StrictMode coalesces the first read");
+  await active.hover();
+  assert.match(await page.getByRole("tooltip").innerText(),/First seen active at/);
+  await active.focus();
+  await active.press("Escape");
+  assert.equal(await page.getByRole("tooltip").count(),0);
+  const setMode = mode => page.evaluate(mode=>{window.mode=mode;},mode);
+  const refresh = () => page.getByRole("button",{name:"Refresh radar"}).click();
+  await setMode("offline"); await refresh();
+  await page.getByText(/could not confirm a current reading/).waitFor();
+  assert.equal(await page.locator(".spice-pin").count(),0);
+  await setMode("rotate"); await refresh();
+  const unknown=page.getByRole("button",{name:"I9, large spice pit, Status unknown"});
+  await unknown.waitFor();
+  assert.equal(await active.count(),0,"old rotation removed");
+  await page.setViewportSize({width:320,height:620});
+  await unknown.click();
+  const tooltip=await page.getByRole("tooltip").boundingBox();
+  const grid=await page.locator(".spice-field").boundingBox();
+  assert.ok(tooltip.x>=grid.x-1 && tooltip.x+tooltip.width<=grid.x+grid.width+1);
+  await setMode("expire"); await refresh(); await active.waitFor(); await page.clock.fastForward(3100);
+  await page.getByText(/Last reading expired/).waitFor();
+  assert.equal(await active.count(),0);
+  const hide = flag => page.evaluate(flag => {
+    Object.defineProperty(document,"hidden",{configurable:true,value:flag});
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, flag);
+  await hide(true);
+  const hiddenReads=await page.evaluate(()=>window.reads);
+  await page.clock.fastForward(125000);
+  assert.equal(await page.evaluate(()=>window.reads),hiddenReads,"no polling when the document is hidden");
+  await setMode("fresh"); await hide(false); await active.waitFor();
+  await page.evaluate(()=>window.closeRadar());
+  await page.locator(".spice-radar").waitFor({state:"detached"});
+  const reads=await page.evaluate(()=>window.reads);
+  await page.clock.fastForward(125000);
+  assert.equal(await page.evaluate(()=>window.reads),reads,"no polling after leaving radar");
+  assert.deepEqual(errors,[]);
+  console.log("PASS: active and unknown markers; hover, keyboard and tap; rotation expiry, read failure, narrow display, no polling off-tab.");
+} finally { await browser.close(); }

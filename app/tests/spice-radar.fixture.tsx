@@ -1,0 +1,27 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import ServerSpiceRadar from "../src/components/servers/ServerSpiceRadar";
+import type { RemoteServerRecord } from "../src/types/server";
+import "../src/styles.css";
+
+declare global { interface Window { mode: string; reads: number; closeRadar: () => void; } }
+window.mode = "fresh";
+window.reads = 0;
+mockIPC(async cmd => {
+  if (cmd !== "remote_spice_radar") throw Error("Unexpected command");
+  window.reads++;
+  if (window.mode === "offline") throw Error("Simulated outage");
+  const at = Date.now(), mode = window.mode;
+  const pits = mode === "rotate"
+    ? [{ id: "sample-next", x: .98, y: .03, state: "unknown" }]
+    : [{ id: "sample-1", x: .5, y: .4, state: "active", activityKey: "sample-event" },
+       { id: "sample-2", x: .03, y: .96, state: "inactive" }];
+  return { layoutKey: mode === "rotate" ? "sample-next" : "sample-cycle", layoutLabel: "Sample",
+    collectedAt: new Date(at).toISOString(), validUntil: new Date(at + (mode === "expire" ? 3000 : 86400000)).toISOString(), note: null, pits };
+});
+const fixture: RemoteServerRecord = { type: "ubuntu", id: "sample", name: "Sample", host: "example.invalid", user: "",
+  keyPath: "", namespace: "", battlegroupName: "", worldUniqueName: "", phase: "" };
+const root = createRoot(document.getElementById("root")!);
+window.closeRadar = () => root.render(null);
+root.render(<React.StrictMode><ServerSpiceRadar server={fixture} /></React.StrictMode>);

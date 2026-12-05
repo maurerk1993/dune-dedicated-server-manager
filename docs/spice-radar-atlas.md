@@ -1,0 +1,100 @@
+# Spice Radar: maintaining the large-pit atlas
+
+The atlas is just a list of **possible large spice pit sites**. It has no active
+pit, player data, screenshots, live readings, server addresses, or clock history.
+The manager selects it by the exact versioned game image tag **and** the layout
+reported by the Deep Desert process. Never select a layout from a calendar or
+carry last week's sites into an unknown rotation.
+
+## Coverage and calibration
+
+Build `2196818-0-shipping`: **all 12 known layouts**, 57 layout/site entries
+in total. The sets vary from three to six sites. An unreviewed layout or
+different build is unavailable, not an empty or inactive desert.
+
+For layouts other than 05 and 07, the reviewed inputs are the **large-pit sector and
+4×4 subcell observations only** from the
+[pinned DST-DuneServerTool community survey](https://github.com/coastal-ms/DST-DuneServerTool/blob/b6aab5862fcd0ef15539f8c5e4903dd3bb70ef6a/webui/src/data/wickmaps.json).
+We project each observed subcell's center onto the 101,600 cm world lattice.
+At an exact half-step the source observation permits two positions; the
+recorded ±1 cm tie-break chooses the side whose **whole layout** matches the
+independent game-file reference. No positions in this path come from the check
+dataset. Counts, positions, and sectors were compared, not just names. The
+remaining layouts were corroborated offline; only 05 was tested against an
+actual positive field record. Other builds are not automatically supported.
+
+**Layout 07 is a separate reconstruction.** The Coastal survey marks its
+three apparent sites as incomplete, approximate transcription. We discarded
+them. A [contemporaneous in-game observation](https://www.reddit.com/r/duneawakening/comments/1qdu7rw/comment/nzsh75o/)
+instead describes four sectors, matching the independently labeled layout 07.
+For each sector, we enumerated only the anchors already identified from the
+other surveyed layouts. F3 had a single known anchor; I1, I9 and F9 each had
+two. Comparison with the independent [layout release](https://github.com/AdrianDittmann/dune-awakening-map/releases/tag/v1.7.0)
+selected one previously established position in each case. No new coordinates
+were imported: the source file explicitly links each position to its surveyed
+layout. The result is an offline corroboration, not a live test of layout 07.
+
+The read-only `boundedUniverseClock` calibration checks a conservative time
+interval, not an exact spawn age. Unknown or overlapping periods do not
+establish that a historical database record is active this week.
+
+The matching build's operator settings specifically make the large field type
+eligible for the giant worm. The Deep Desert's default cap is one active Large
+field, but operators can change that cap; neither the cap nor an assumption
+that exactly one pit must be active is evidence of a blow. No per-pit worm
+threat percentage has been verified.
+
+## Layout 05: live calibration
+
+Build `2196818-0-shipping`, layout 05: five sites. We located the five large
+markers on a supplied 9×9 grid, projected them into the Deep Desert sector
+frame, and checked their world positions against the 101,600 cm placement
+lattice. **The screenshot alone is not precise enough to assign a field ID.**
+We cross-checked the sectors, large-field classification, count, and unwrapped
+XY against an independent [game-file map release](https://github.com/AdrianDittmann/dune-awakening-map/releases/tag/v1.7.0).
+That reference's Deep Desert data predates the patch and is corroboration,
+not a blanket compatibility claim. None of its datasets, terrain, artwork,
+or screenshots are bundled. The separate licensed survey inputs are credited
+in the desktop About screen and third-party notices.
+
+The projection uses world X east, world Y south, sector I at the top, with
+[-1,270,000, 1,168,400) cm bounds from the
+[reviewed sector frame](https://github.com/maurerk1993/dune-landsraad-companion/blob/main/docs/deep-desert-map.md).
+We checked the spatial-key interpretation against
+[published field observations](https://github.com/Red-Blink/dune-awakening-selfhost-docker/blob/main/console/api/data/large-spice-locations.json)
+and a naturally occurring resource-field record at the predicted large site on
+the supported build. These spatial keys describe places, not players. One
+database ID is verified. For the other places the XY is corroborated but Z
+is provisional: absence at the candidate's assumed height is **unknown**, not
+proof of inactivity. A complete bounded check that rules out a field at that
+XY at every height can separately establish inactivity.
+Unreviewed builds and layouts must remain unsupported.
+
+## Adding a layout
+
+1. Obtain a complete, authorized, offline set of **enabled large spawners** for
+   the exact game build/layout, with final world coordinates and map bounds.
+   Resolve placement transforms first. Do not use unfiltered map markers,
+   depletion amounts, public weekly-map dates, or an earlier game version as the
+   sole source. Do not mine/read the production archive, request player records,
+   or assume that a map project's code license grants redistribution of its data.
+2. Add its facts to `scripts/data/spice-radar-reviewed-sites.json`, following the
+   existing entry. XYZ are integer centimetres. The independent sector check
+   guards axis reversals and off-by-one errors. Mark a `verifiedFieldId` only when
+   supported by exact key/position evidence on that build. Otherwise the packed
+   position is a candidate. The compiler rejects collisions, including edge-wrap
+   aliases. Do **not** derive the map pin by decoding an ID at a map boundary:
+   the 21-bit coordinate fields can wrap there.
+3. Leave `activityModel` absent unless the build's read-only field evidence and
+   cycle/clock interpretation have been verified independently. A timer field is
+   not necessarily Unix time. Do not promote a row just because its remaining
+   spice exceeds a heuristic threshold.
+4. Print the proposed atlas with `python scripts/build-spice-radar-atlas.py`;
+   update `crates/dune-manager-core/data/spice-radar-layouts.json` with the reviewed
+   result. Test with `python scripts/build-spice-radar-atlas.py --check` and
+   `python -m unittest discover -s scripts/tests -p test_spice_radar_atlas.py`.
+   The compiler never accesses the network, opens game files, or writes the atlas.
+5. Before enabling or releasing support, verify a naturally occurring large
+   event and test rollover to a different or unknown rotation. Keep evidence
+   private and only publish reusable, sanitized build-level facts. There is no
+   migration, daemon installation, farm change or live gameplay action.
