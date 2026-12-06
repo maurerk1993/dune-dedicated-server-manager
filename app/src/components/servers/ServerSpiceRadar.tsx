@@ -7,6 +7,7 @@ import {
   type RadarReading, type SpicePit, type SpiceRadarSnapshot,
 } from "../../utils/spice-radar";
 import ActionButton from "../ui/ActionButton";
+import RadarStormTimer from "./RadarStormTimer";
 import "./spice-radar.css";
 
 const getSnapshot = singleFlightRadar<SpiceRadarSnapshot>();
@@ -101,6 +102,7 @@ function RadarSession({ target, request }: { target: string; request: ReturnType
         </div>
         <ActionButton busy={busy} pendingLabel="Checking radar" onClick={() => refresh.current()}>Refresh radar</ActionButton>
       </div>
+      <RadarStormTimer start={reading?.lastStormMs ?? null} scoped={Boolean(reading?.snapshot.layoutKey)} />
       <RadarMap key={reading?.snapshot.layoutKey ?? ""} reading={reading} note={message} />
     </section>
   );

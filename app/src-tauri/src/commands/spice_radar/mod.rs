@@ -1,5 +1,6 @@
 //! On-demand, build- and rotation-scoped observation. No write API, setup,
 //! worker, database migration, storage, or timer on the remote host.
+mod storm;
 mod transport;
 
 use crate::dto::RemoteServerActionRequest;
@@ -110,6 +111,7 @@ pub(super) struct Cycle {
     layout: u16,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
+    server_clock: i64,
 }
 
 fn parse_cycle(text: &str, now: DateTime<Utc>) -> Option<Cycle> {
@@ -118,6 +120,9 @@ fn parse_cycle(text: &str, now: DateTime<Utc>) -> Option<Cycle> {
     let mut kv = HashMap::new();
     for line in text.lines() {
         let (k, v) = line.split_once(' ')?;
+        if storm::is_weather_key(k) {
+            continue;
+        }
         if kv.insert(k, v).is_some_and(|old| old != v) {
             return None;
         }
@@ -159,6 +164,7 @@ fn parse_cycle(text: &str, now: DateTime<Utc>) -> Option<Cycle> {
         layout: kv.get("layout")?.parse().ok()?,
         start,
         end,
+        server_clock,
     })
 }
 
@@ -210,6 +216,7 @@ pub struct RadarSnapshot {
     layout_key: Option<String>,
     layout_label: Option<String>,
     valid_until: Option<String>,
+    last_storm_started_at: Option<String>,
     note: Option<String>,
     pits: Vec<Pit>,
     off_atlas_candidates: Vec<OffAtlasCandidate>,
@@ -223,6 +230,7 @@ fn unavailable(note: &str) -> RadarSnapshot {
         layout_key: None,
         layout_label: None,
         valid_until: None,
+        last_storm_started_at: None,
         note: Some(note.to_owned()),
         pits: vec![],
         off_atlas_candidates: vec![],
@@ -640,11 +648,17 @@ pub async fn remote_spice_radar(
             "No game layouts have verified large-pit coordinates in this build of the manager.",
         ));
     }
-    let info = match transport::probe(&request, format!("{CONTEXT}\n{LAYOUT}\n")).await {
+    let info = match transport::probe(
+        &request,
+        format!("{CONTEXT}\n{}\n", storm::insert_filter(LAYOUT)),
+    )
+    .await
+    {
         Ok(v) => v,
         Err(e) => return Ok(unavailable(e)),
     };
-    let Some(c) = parse_cycle(&info, Utc::now()) else {
+    let checked_at = Utc::now();
+    let Some(c) = parse_cycle(&info, checked_at) else {
         return Ok(unavailable(
             "The current Deep Desert rotation could not be confirmed.",
         ));
@@ -673,10 +687,11 @@ pub async fn remote_spice_radar(
         .iter()
         .find(|l| l.build == c.build && l.layout == c.layout);
     let mut snapshot = RadarSnapshot {
-        collected_at: iso(Utc::now()),
+        collected_at: iso(checked_at),
         valid_until: Some(iso(c.end)),
         layout_key: Some(format!("{:016x}", key.finish())),
         layout_label: Some(format!("Layout {:02}", c.layout)),
+        last_storm_started_at: storm::last_confirmed(&info, &c, key.finish(), checked_at),
         note: None,
         pits: Vec::new(),
         off_atlas_candidates: Vec::new(),
@@ -727,7 +742,14 @@ pub async fn remote_spice_radar(
                     s
                 });
             }
-            Err(reason) => snapshot.note = Some(reason.into()),
+            Err(reason) => {
+                if reason == transport::CONTEXT_UNAVAILABLE {
+                    // The fields probe saw the previously checked instance go
+                    // away. Do not display storm evidence from the old scope.
+                    snapshot.last_storm_started_at = None;
+                }
+                snapshot.note = Some(reason.into());
+            }
         }
     } else {
         snapshot.note = Some(
