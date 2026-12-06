@@ -27,9 +27,15 @@ try {
   await setMode("rotate"); await refresh();
   const unknown=page.getByRole("button",{name:"I9, large spice pit, Status unknown"});
   await unknown.waitFor();
+  assert.equal(await page.locator(".spice-radar-summary strong").innerText(), "2 large pits · No active pit confirmed · 1 unknown");
+  assert.equal(await page.getByRole("button",{name:/large spice pit, Inactive$/}).count(),1);
+  const diagnostic = await page.getByText("Sample: one site has no reliable activity reading.").boundingBox();
+  const map = await page.locator(".spice-radar-map").boundingBox();
+  assert.ok(diagnostic && map && diagnostic.y < map.y, "partial-coverage reason appears before the map");
   assert.equal(await active.count(),0,"old rotation removed");
   await page.setViewportSize({width:320,height:620});
   await unknown.click();
+  assert.match(await page.getByRole("tooltip").innerText(), /No current reading confirms/);
   const tooltip=await page.getByRole("tooltip").boundingBox();
   const grid=await page.locator(".spice-field").boundingBox();
   assert.ok(tooltip.x>=grid.x-1 && tooltip.x+tooltip.width<=grid.x+grid.width+1);

@@ -40,7 +40,7 @@ struct Layout {
 #[serde(rename_all = "camelCase")]
 struct Site {
     // A coordinate may be verified even when the exact 64-bit lookup key is
-    // not. Such sites never participate in SQL or turn gray by absence.
+    // not. For those sites, a complete snapshot can resolve a unique height.
     field_id: Option<String>,
     candidate_field_id: Option<String>,
     x: f64,
@@ -66,7 +66,7 @@ fn atlas(json: &str) -> Option<Atlas> {
     let mut unique = HashSet::new();
     if a.schema_version != 1
         || a.layouts.iter().any(|l| {
-            let mut ids = HashSet::new();
+            let mut horizontal_keys = HashSet::new();
             let mut positions = HashSet::new();
             !atom(&l.build)
                 || !unique.insert((&l.build, l.layout))
@@ -75,9 +75,9 @@ fn atlas(json: &str) -> Option<Atlas> {
                 || l.pits.iter().any(|p| {
                     (p.field_id.is_some() && p.candidate_field_id.is_some())
                         || p.lookup().is_some_and(|s| {
-                            s.parse::<i64>()
-                                .ok()
-                                .is_none_or(|n| n.to_string() != s || !ids.insert(n))
+                            s.parse::<i64>().ok().is_none_or(|n| {
+                                n.to_string() != s || !horizontal_keys.insert(n & XY_MASK)
+                            })
                         })
                         || ![p.x, p.y].into_iter().all(|x| (0.0..1.0).contains(&x))
                         || !positions.insert((p.x.to_bits(), p.y.to_bits()))
@@ -205,6 +205,8 @@ struct Field {
     // respawn. Only calibrated layouts may additionally relate it to a cycle.
     token: u64,
     remaining: i64,
+    // An alternate height is visible only when the bounded ledger completed.
+    covered_height: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -234,7 +236,7 @@ fn observations(
 ) -> Option<FieldBatch> {
     let mut rows = text.lines().collect::<Vec<_>>();
     if rows.pop() != Some("radar-complete")
-        || rows.len() > 2 * layout.pits.len() + 2
+        || rows.len() > 3 * layout.pits.len() + 2
         || !(cycle.start..cycle.end).contains(&now)
     {
         return None;
@@ -242,6 +244,7 @@ fn observations(
     let mut found = HashMap::new();
     let mut clock = None;
     let mut occupied = Occupancy::new();
+    let mut alternate_heights = HashMap::new();
     let covered = if rows.last() == Some(&"coverage-complete") {
         rows.pop();
         true
@@ -256,7 +259,7 @@ fn observations(
     };
     for line in rows {
         let mut cols = line.split('|');
-        let id = cols.next()?;
+        let mut id = cols.next()?;
         if id == "occupied" && covered {
             let xy = cols.next()?.parse::<i64>().ok()?;
             let min_id = cols.next()?.parse::<i64>().ok()?;
@@ -264,12 +267,12 @@ fn observations(
             if cols.next().is_some()
                 || min_id & XY_MASK != xy
                 || !(1..=COVERAGE_ROW_LIMIT).contains(&count)
-                || !layout.pits.iter().any(|s| {
-                    s.candidate_field_id
-                        .as_ref()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .is_some_and(|id| id & XY_MASK == xy)
-                })
+                || !layout
+                    .pits
+                    .iter()
+                    .filter_map(Site::lookup)
+                    .filter_map(|s| s.parse::<i64>().ok())
+                    .any(|id| id & XY_MASK == xy)
                 || occupied.insert(xy, (min_id, count)).is_some()
             {
                 return None;
@@ -291,13 +294,29 @@ fn observations(
             clock = Some(c);
             continue;
         }
+        let covered_height = id == "covered-field";
+        if covered_height {
+            if !covered {
+                return None;
+            }
+            let xy = cols.next()?.parse::<i64>().ok()?;
+            id = cols.next()?;
+            let n = id.parse::<i64>().ok()?;
+            if n.to_string() != id
+                || n & XY_MASK != xy
+                || layout.pits.iter().any(|s| s.lookup() == Some(id))
+                || alternate_heights.insert(xy, n).is_some()
+            {
+                return None;
+            }
+        }
         let spawn = cols.next()?.parse::<f64>().ok()?;
         let remaining = cols.next()?.parse::<i64>().ok()?;
         if cols.next().is_some()
             || remaining < 0
             || !spawn.is_finite()
             || spawn < 0.0
-            || !layout.pits.iter().any(|s| s.lookup() == Some(id))
+            || (!covered_height && !layout.pits.iter().any(|s| s.lookup() == Some(id)))
         {
             return None;
         }
@@ -307,6 +326,7 @@ fn observations(
                 Field {
                     token: spawn.to_bits(),
                     remaining,
+                    covered_height,
                 },
             )
             .is_some()
@@ -318,18 +338,21 @@ fn observations(
     // not a vacant location. Do not infer absence from truncated streams.
     if covered {
         if occupied.values().map(|(_, count)| count).sum::<usize>() > COVERAGE_ROW_LIMIT
-            || layout
-                .pits
+            || alternate_heights
                 .iter()
-                .filter_map(|s| s.candidate_field_id.as_ref())
-                .any(|s| {
-                    let id = s.parse::<i64>().expect("validated atlas");
-                    match occupied.get(&(id & XY_MASK)) {
-                        Some((min, _)) if *min == id => !found.contains_key(s),
-                        Some((min, count)) if *min < id && *count > 1 => false,
-                        _ => found.contains_key(s),
+                .any(|(xy, id)| occupied.get(xy) != Some(&(*id, 1)))
+            || layout.pits.iter().filter_map(Site::lookup).any(|s| {
+                let id = s.parse::<i64>().expect("validated atlas");
+                let xy = id & XY_MASK;
+                match occupied.get(&xy) {
+                    Some((min, _)) if *min == id => !found.contains_key(s),
+                    Some((other, 1)) => {
+                        found.contains_key(s) || alternate_heights.get(&xy) != Some(other)
                     }
-                })
+                    Some((min, count)) if *min < id && *count > 1 => false,
+                    _ => found.contains_key(s),
+                }
+            })
         {
             return None;
         }
@@ -349,6 +372,9 @@ struct Previous {
     seen: Instant,
     fields: HashMap<String, Field>,
     active: HashMap<String, String>,
+    // Confirm only fresh depletion of a previously observed event. A missing
+    // ledger row (including a complete empty ledger) proves no runtime state.
+    depleted: HashSet<String>,
     occupancy: Option<Occupancy>,
     coverage_retry: Option<Instant>,
 }
@@ -365,21 +391,46 @@ fn observe(
         p.scope == scope && now.saturating_duration_since(p.seen) <= Duration::from_secs(90)
     });
     let mut active = HashMap::new();
+    let mut depleted = HashSet::new();
     if let Some(old) = old {
-        for (id, f) in fields.iter().filter(|(_, f)| f.remaining > 0) {
+        for (id, f) in &fields {
+            let prior_occupancy = old.occupancy.as_ref().and_then(|seen| {
+                let xy = id.parse::<i64>().ok()? & XY_MASK;
+                seen.get(&xy)
+            });
+            if prior_occupancy.is_some_and(|(_, count)| *count > 1) {
+                continue; // a conflicting prior sample cannot establish a transition
+            }
             let prior = old.fields.get(id);
+            if f.remaining == 0 {
+                if old.active.contains_key(id)
+                    && prior.is_some_and(|p| p.token == f.token && p.remaining > 0)
+                {
+                    depleted.insert(id.clone());
+                }
+                continue;
+            }
             let continuous = prior.is_some_and(|p| {
                 p.token == f.token && p.remaining >= f.remaining && p.remaining > 0
             });
             if let Some(key) = old.active.get(id).filter(|_| continuous) {
                 active.insert(id.clone(), key.clone());
-            } else if prior.is_none_or(|p| p.remaining == 0)
-                || prior.is_some_and(|p| p.token == f.token && p.remaining > f.remaining)
+            } else if (prior.is_none()
+                && (!f.covered_height
+                    || old.occupancy.as_ref().is_some_and(|o| {
+                        let xy = id.parse::<i64>().expect("validated field ID") & XY_MASK;
+                        !o.contains_key(&xy)
+                    })))
+                || prior.is_some_and(|p| {
+                    p.remaining == 0
+                        || (p.token == f.token && p.remaining > f.remaining)
+                        || (p.token != f.token && f.remaining >= p.remaining)
+                })
             {
-                // Latest balance alone may be retained. A new deposit after
-                // observed absence/depletion, or harvesting in this same
-                // cycle, is evidence. Never assume that 1/5 must be active.
-                active.insert(id.clone(), format!("{:x}-{generation}", f.token));
+                // Latest balance alone may be retained. A new or replaced
+                // deposit, or harvesting in this same cycle, is evidence.
+                // Never assume a field must be active.
+                active.insert(id.clone(), format!("{id}-{:x}-{generation}", f.token));
             }
         }
     }
@@ -388,6 +439,7 @@ fn observe(
         seen: now,
         fields,
         active,
+        depleted,
         occupancy: None,
         coverage_retry: None,
     }
@@ -395,31 +447,34 @@ fn observe(
 fn classify(p: &Previous, id: &str) -> (State, Option<String>) {
     match (p.fields.get(id), p.active.get(id)) {
         (Some(f), Some(token)) if f.remaining > 0 => (State::Active, Some(token.clone())),
-        (Some(f), None) if f.remaining > 0 => (State::Unknown, None),
-        _ => (State::Inactive, None),
+        (Some(f), _) if f.remaining == 0 && p.depleted.contains(id) => (State::Inactive, None),
+        _ => (State::Unknown, None),
     }
 }
-fn site_reading(p: Option<&Previous>, s: &Site) -> (State, Option<String>) {
-    let Some((p, id)) = p.zip(s.lookup()) else {
-        return (State::Unknown, None);
-    };
-    let reading = classify(p, id);
-    // A descending deposit at a candidate's exact location can be confirmed.
-    // Absence at its assumed height cannot rule out another ID at that site.
-    if s.field_id.is_none() {
-        let n = id.parse::<i64>().expect("validated atlas");
-        return match p.occupancy.as_ref().map(|o| o.get(&(n & XY_MASK))) {
-            Some(None) => (State::Inactive, None), // all heights proven empty
-            // A complete ledger can also confirm that the sole matching row
-            // is depleted. The parser requires that exact row to be present.
-            Some(Some((only, 1))) if *only == n => reading,
-            // Without full coverage, an actual independently calibrated
-            // positive still counts; a missing candidate never proves absence.
-            None if reading.0 == State::Active => reading,
-            _ => (State::Unknown, None),
-        };
+fn observed_field_id(p: &Previous, s: &Site) -> Option<String> {
+    let id = s.lookup()?;
+    let n = id.parse::<i64>().expect("validated atlas");
+    match p.occupancy.as_ref().map(|o| o.get(&(n & XY_MASK))) {
+        Some(Some((only, 1))) => Some(only.to_string()),
+        Some(_) => None,             // no saved row or ambiguous heights
+        None => Some(id.to_owned()), // exact hits remain usable without coverage
     }
-    reading
+}
+
+fn site_reading(p: Option<&Previous>, s: &Site) -> (State, Option<String>) {
+    p.and_then(|p| observed_field_id(p, s).map(|id| classify(p, &id)))
+        .unwrap_or((State::Unknown, None))
+}
+
+fn confirm_current_cycle(reading: &mut Previous, clock: FarmClock, c: &Cycle, now: DateTime<Utc>) {
+    for (id, f) in &reading.fields {
+        if f.remaining > 0 && clock.in_cycle(f.token, c, now) {
+            reading
+                .active
+                .entry(id.clone())
+                .or_insert_with(|| format!("{id}-{:x}", f.token));
+        }
+    }
 }
 
 fn fields_script(c: &Cycle, l: &Layout, try_coverage: bool) -> String {
@@ -433,7 +488,7 @@ fn fields_script(c: &Cycle, l: &Layout, try_coverage: bool) -> String {
     let xys = l
         .pits
         .iter()
-        .filter_map(|s| s.candidate_field_id.as_deref())
+        .filter_map(Site::lookup)
         .map(|s| (s.parse::<i64>().expect("validated atlas") & XY_MASK).to_string())
         .collect::<Vec<_>>()
         .join(",");
@@ -533,13 +588,7 @@ pub async fn remote_spice_radar(
                         retry
                     };
                     if let Some(clock) = batch.clock {
-                        for (id, f) in &s.fields {
-                            if f.remaining > 0 && clock.in_cycle(f.token, &c, now) {
-                                s.active
-                                    .entry(id.clone())
-                                    .or_insert_with(|| format!("{:x}", f.token));
-                            }
-                        }
+                        confirm_current_cycle(&mut s, clock, &c, now);
                     }
                     s
                 });
@@ -562,9 +611,10 @@ pub async fn remote_spice_radar(
     for p in &l.pits {
         let (state, activity_key) = site_reading(readings.as_ref(), p);
         let remaining_resource_units = if state == State::Active {
-            p.lookup()
-                .and_then(|id| readings.as_ref()?.fields.get(id))
-                .map(|f| f.remaining.to_string())
+            readings.as_ref().and_then(|reading| {
+                let id = observed_field_id(reading, p)?;
+                reading.fields.get(&id).map(|f| f.remaining.to_string())
+            })
         } else {
             None
         };
@@ -581,22 +631,13 @@ pub async fn remote_spice_radar(
         });
     }
     if let Some(reading) = readings.as_ref() {
-        if l.pits
-            .iter()
-            .zip(&snapshot.pits)
-            .any(|(s, p)| s.field_id.is_none() && p.state == State::Unknown)
-        {
+        if snapshot.pits.iter().any(|p| p.state == State::Unknown) {
             let note = if reading.coverage_retry.is_some() {
                 "The resource ledger is over the safe read limit. Unconfirmed pits stay unknown."
             } else {
-                "Some pits could not be matched to a confirmed current field. Their status is unknown."
+                "The radar reads saved field records. An unsaved blow can be active in-game; an unknown pit is not confirmed inactive."
             };
             snapshot.note = Some(note.into());
-        } else if snapshot.pits.iter().any(|p| p.state == State::Unknown) {
-            snapshot.note = Some(
-                "Waiting for a current-cycle field change before marking an unconfirmed pit active."
-                    .into(),
-            );
         }
     }
     *PREVIOUS.lock().map_err(|_| "Radar state is unavailable.")? = readings;
@@ -644,6 +685,14 @@ mod tests {
         assert!(atlas(&source).is_some());
         for broken in [
             source.replace(row, &format!("{row},{row}")),
+            source.replace(
+                row,
+                &format!(
+                    "{row},{}",
+                    row.replace("9007199254740993", "9011597301252097")
+                        .replace("0.5", "0.6")
+                ),
+            ), // same packed XY with a different height
             source.replace("0.5", "1.01"),
             source.replace("9007199254740993", "bad"),
             source.replace("\"9007199254740993\"", "9007199254740993"),
@@ -690,12 +739,13 @@ mod tests {
                 Field {
                     token: 1,
                     remaining,
+                    covered_height: false,
                 },
             )])
         };
         let mut snap = observe(1, start, 100, rows(300), None);
         assert_eq!(classify(&snap, "pit"), (State::Unknown, None));
-        assert_eq!(classify(&snap, "other"), (State::Inactive, None));
+        assert_eq!(classify(&snap, "other"), (State::Unknown, None));
         snap = observe(1, start, 101, rows(300), Some(snap));
         assert_eq!(classify(&snap, "pit"), (State::Unknown, None));
         snap = observe(1, start, 102, rows(270), Some(snap));
@@ -705,6 +755,8 @@ mod tests {
         assert_eq!(classify(&snap, "pit"), active);
         snap = observe(1, start, 104, rows(0), Some(snap));
         assert_eq!(classify(&snap, "pit"), (State::Inactive, None));
+        snap = observe(1, start, 104, rows(0), Some(snap));
+        assert_eq!(classify(&snap, "pit"), (State::Unknown, None));
         snap = observe(1, start, 105, rows(300), Some(snap));
         assert_eq!(classify(&snap, "pit").0, State::Active);
         assert_ne!(classify(&snap, "pit").1, active.1);
@@ -746,7 +798,31 @@ mod tests {
         .in_cycle(1100f64.to_bits(), &c, now()));
     }
     #[test]
-    fn unverified_height_can_never_prove_inactivity() {
+    fn an_observed_replacement_gets_a_new_identity_but_a_missing_row_is_unknown() {
+        let start = Instant::now();
+        let rows = |token| {
+            HashMap::from([(
+                "11".to_string(),
+                Field {
+                    token,
+                    remaining: 500,
+                    covered_height: false,
+                },
+            )])
+        };
+        let beginning = observe(1, start, 1, HashMap::new(), None);
+        let first = observe(1, start, 2, rows(20), Some(beginning));
+        let (first_state, first_key) = classify(&first, "11");
+        assert_eq!(first_state, State::Active);
+        let replaced = observe(1, start, 3, rows(30), Some(first));
+        let (new_state, new_key) = classify(&replaced, "11");
+        assert_eq!(new_state, State::Active);
+        assert_ne!(first_key, new_key);
+        let missing = observe(1, start, 4, HashMap::new(), Some(replaced));
+        assert_eq!(classify(&missing, "11"), (State::Unknown, None));
+    }
+    #[test]
+    fn absent_saved_records_never_prove_inactivity() {
         let site = Site {
             field_id: None,
             candidate_field_id: Some("1".into()),
@@ -758,6 +834,7 @@ mod tests {
             seen: Instant::now(),
             fields: HashMap::new(),
             active: HashMap::new(),
+            depleted: HashSet::new(),
             occupancy: None,
             coverage_retry: None,
         };
@@ -767,6 +844,7 @@ mod tests {
             Field {
                 token: 5,
                 remaining: 2500,
+                covered_height: false,
             },
         );
         s.active.insert("1".into(), "confirmed".into());
@@ -777,7 +855,7 @@ mod tests {
         s.active.clear();
         s.fields.clear();
         s.occupancy = Some(HashMap::new());
-        assert_eq!(site_reading(Some(&s), &site), (State::Inactive, None));
+        assert_eq!(site_reading(Some(&s), &site), (State::Unknown, None));
         s.occupancy
             .as_mut()
             .unwrap()
@@ -789,6 +867,7 @@ mod tests {
             Field {
                 token: 1,
                 remaining: 12345,
+                covered_height: false,
             },
         );
         s.occupancy.as_mut().unwrap().insert(1, (1, 2));
@@ -796,7 +875,58 @@ mod tests {
         s.fields.get_mut("1").unwrap().remaining = 0;
         assert_eq!(site_reading(Some(&s), &site), (State::Unknown, None));
         s.occupancy.as_mut().unwrap().insert(1, (1, 1));
+        assert_eq!(site_reading(Some(&s), &site), (State::Unknown, None));
+        s.depleted.insert("1".into());
         assert_eq!(site_reading(Some(&s), &site), (State::Inactive, None));
+    }
+    #[test]
+    fn all_saved_rows_missing_leave_every_large_pit_unknown() {
+        let parsed = atlas(ATLAS).unwrap();
+        let l = parsed.layouts.iter().find(|l| l.layout == 5).unwrap();
+        let c = parse_cycle(&context(), now()).unwrap();
+        let batch = observations("coverage-complete\nradar-complete", l, &c, now()).unwrap();
+        let mut reading = observe(1, Instant::now(), 1, batch.fields, None);
+        reading.occupancy = batch.occupancy;
+        assert_eq!(l.pits.len(), 5);
+        for s in &l.pits {
+            assert_eq!(site_reading(Some(&reading), s), (State::Unknown, None));
+        }
+    }
+    #[test]
+    fn alternate_height_can_confirm_untouched_current_cycle_spice_on_first_sight() {
+        let mut l = sample();
+        l.activity_model = Some("boundedUniverseClock".into());
+        let candidate = l.pits[0].field_id.clone().unwrap();
+        let id = candidate.parse::<i64>().unwrap() + (1_i64 << 42);
+        let xy = id & XY_MASK;
+        let c = parse_cycle(&context(), now()).unwrap();
+        let clock = FarmClock {
+            origin: (c.start.timestamp() - 1000) as f64,
+            downtime_us: 60_000_000,
+            db_now: now().timestamp() as f64,
+        };
+        for (token, expected) in [(1100, State::Active), (900, State::Unknown)] {
+            let rows = format!("occupied|{xy}|{id}|1\ncovered-field|{xy}|{id}|{token}|2345\ncoverage-complete\nradar-complete");
+            let batch = observations(&rows, &l, &c, now()).unwrap();
+            // After one over-budget refresh, newly visible heights aren't
+            // assumed to be new spawns. The clock can independently confirm.
+            let at = Instant::now();
+            let old = observe(1, at, 1, HashMap::new(), None);
+            let mut reading = observe(1, at, 2, batch.fields, Some(old));
+            reading.occupancy = batch.occupancy;
+            assert_eq!(site_reading(Some(&reading), &l.pits[0]).0, State::Unknown);
+            assert_eq!(
+                observed_field_id(&reading, &l.pits[0]),
+                Some(id.to_string())
+            );
+            assert_eq!(reading.fields[&id.to_string()].remaining, 2345);
+            confirm_current_cycle(&mut reading, clock, &c, now());
+            let (status, event) = site_reading(Some(&reading), &l.pits[0]);
+            assert_eq!(status, expected);
+            if status == State::Active {
+                assert!(event.unwrap().starts_with(&format!("{id}-")));
+            }
+        }
     }
     #[test]
     fn ledger_coverage_requires_complete_marker_and_unambiguous_snapshot() {
@@ -839,6 +969,21 @@ mod tests {
         .is_none());
         let n2 = (n & XY_MASK) | (1_i64 << 42);
         assert_ne!(n2, n);
+        let later_height = format!("covered-field|{xy}|{n2}|2|300");
+        for invalid in [
+            format!("occupied|{xy}|{n2}|1\ncoverage-complete\nradar-complete"),
+            format!("{later_height}\ncoverage-complete\nradar-complete"),
+            format!("{later_height}\ncoverage-over-budget\nradar-complete"),
+            format!("occupied|{xy}|{n2}|2\n{later_height}\ncoverage-complete\nradar-complete"),
+            format!("occupied|{xy}|{n2}|1\n{later_height}\n{later_height}\ncoverage-complete\nradar-complete"),
+            format!("occupied|{xy}|{n}|1\n{candidate}|1|200\ncovered-field|{xy}|{n}|1|200\ncoverage-complete\nradar-complete"),
+        ] {
+            assert!(read(&invalid).is_none(), "{invalid}");
+        }
+        assert!(read(&format!(
+            "occupied|{xy}|{n2}|1\n{later_height}\ncoverage-complete\nradar-complete"
+        ))
+        .is_some());
         assert!(read(&format!(
             "occupied|{xy}|{n2}|{COVERAGE_ROW_LIMIT}\ncoverage-complete\nradar-complete"
         ))
@@ -897,20 +1042,22 @@ mod tests {
             states.insert(cell, pit.state);
         }
         assert!(!result.pits.is_empty(), "No verified layout returned");
+        assert!(
+            result.note.as_deref().is_none_or(|note| {
+                note.starts_with("The radar reads saved field records.")
+                    || note.starts_with("The resource ledger is over the safe read limit.")
+            }),
+            "The saved field snapshot did not complete"
+        );
+        assert!(
+            states.values().all(|s| *s != State::Inactive),
+            "A single saved reading cannot confirm fresh depletion"
+        );
         if let Ok(expected) = std::env::var("DUNE_RADAR_EXPECT_ACTIVE") {
             assert!(
                 states.get(&expected) == Some(&State::Active),
                 "Expected active sector was not confirmed"
             );
-        }
-        if let Ok(expected) = std::env::var("DUNE_RADAR_EXPECT_INACTIVE") {
-            for sector in expected.split(',') {
-                assert_eq!(
-                    states.get(sector),
-                    Some(&State::Inactive),
-                    "Expected inactive sector {sector} was not confirmed"
-                );
-            }
         }
     }
     #[test]

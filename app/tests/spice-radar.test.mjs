@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptRadar, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
+import { acceptRadar, radarActivitySummary, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
 
 const now = Date.UTC(2030, 0, 1);
 const iso = n => new Date(n).toISOString();
 const pit = { id: "test-pit", state: "active", x: 0.50, y: 0.40, activityKey: "test-event" };
 const snapshot = (changes = {}) => ({ collectedAt: iso(now), layoutKey: "sample-cycle", layoutLabel: "Sample", validUntil: iso(now + 86400000), note: null, pits: [pit], ...changes });
+
+test("mapped sites with missing activity are not reported as zero active or confirmed inactive", () => {
+  const summary = (...states) => radarActivitySummary(states.map(state => ({ state })));
+  assert.equal(summary(), "No verified locations to display");
+  assert.equal(summary(...Array(5).fill("unknown")), "5 large pits · No active pit confirmed · 5 unknown");
+  assert.equal(summary("inactive", "unknown"), "2 large pits · No active pit confirmed · 1 unknown");
+  assert.equal(summary("active", "unknown"), "2 large pits · 1 confirmed active · 1 unknown");
+  assert.equal(summary("inactive"), "1 large pit · Confirmed inactive");
+  assert.equal(summary("inactive", "inactive"), "2 large pits · All confirmed inactive");
+  assert.equal(summary("inactive", "active"), "2 large pits · 1 active");
+});
 
 test("field units stay exact and are shown only for a confirmed active field", () => {
   assert.equal(radarRemaining({...pit, remainingResourceUnits:"9007199254740993"}, "en-US"), "9,007,199,254,740,993");

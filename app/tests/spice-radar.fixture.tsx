@@ -14,11 +14,12 @@ mockIPC(async cmd => {
   if (window.mode === "offline") throw Error("Simulated outage");
   const at = Date.now(), mode = window.mode;
   const pits = mode === "rotate"
-    ? [{ id: "sample-next", x: .98, y: .03, state: "unknown" }]
+    ? [{ id: "sample-next", x: .98, y: .03, state: "unknown" }, { id: "sample-other", x: .01, y: .90, state: "inactive" }]
     : [{ id: "sample-1", x: .5, y: .4, state: "active", activityKey: "sample-event" },
        { id: "sample-2", x: .03, y: .96, state: "inactive" }];
   return { layoutKey: mode === "rotate" ? "sample-next" : "sample-cycle", layoutLabel: "Sample",
-    collectedAt: new Date(at).toISOString(), validUntil: new Date(at + (mode === "expire" ? 3000 : 86400000)).toISOString(), note: null, pits };
+    collectedAt: new Date(at).toISOString(), validUntil: new Date(at + (mode === "expire" ? 3000 : 86400000)).toISOString(),
+    note: mode === "rotate" ? "Sample: one site has no reliable activity reading." : null, pits };
 });
 const fixture: RemoteServerRecord = { type: "ubuntu", id: "sample", name: "Sample", host: "example.invalid", user: "",
   keyPath: "", namespace: "", battlegroupName: "", worldUniqueName: "", phase: "" };

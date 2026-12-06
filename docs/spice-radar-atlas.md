@@ -65,16 +65,15 @@ We checked the spatial-key interpretation against
 and a naturally occurring resource-field record at the predicted large site on
 the supported build. These spatial keys describe places, not players. One
 database ID is verified. For the other places the XY is corroborated but Z
-is provisional: absence at the candidate's assumed height is **unknown**, not
-proof of inactivity. A complete bounded check that rules out a field at that
-XY at every height can separately establish inactivity.
+is provisional: a single saved match at the candidate XY can identify a
+different height. A missing saved record, at any height, is **unknown**.
 Unreviewed builds and layouts must remain unsupported.
 
-## How the radar verifies inactivity
+## How the radar interprets saved records
 
-Exact field IDs still use direct primary-key lookups. For sites with only a
-candidate height, the radar also attempts a bounded snapshot of
-`dune.resourcefield_state`. It walks the existing composite primary key in
+Exact and candidate field IDs use direct primary-key lookups. To check all
+reviewed horizontal positions across heights, the radar also attempts a bounded
+snapshot of `dune.resourcefield_state`. It walks the existing composite primary key in
 order, reading at most 129 visible rows: 128 within budget and one sentinel.
 The limit and ordering apply **before** any map, dimension, or horizontal
 position filtering, so a row for another map cannot hide a row beyond the cap.
@@ -83,11 +82,21 @@ complete an unbounded read on a larger server.
 
 The snapshot and exact lookups share one `REPEATABLE READ`, read-only
 transaction, with the existing 5-second statement and 1-second lock timeouts.
-The snapshot checks only field IDs and map/dimension keys, and returns only
-occupancy for the candidate positions in the selected Deep Desert instance,
-not a copy of the ledger. A complete snapshot (including an empty one) can
-establish inactivity if there is no match across heights. A conflicting
-match is unknown, not evidence of absence or a confirmed blow.
+The snapshot returns occupancy only for candidate positions in the selected
+Deep Desert instance. For a unique horizontal match it can also return the
+actual field ID, game-clock token, and remaining quantity from the same bounded
+walk. A different height is eligible for the same current-cycle and balance
+transition checks as an exact match. A conflicting match stays unknown.
+
+The ledger is persisted field data, not the live game process's scheduler.
+Even a complete snapshot cannot rule out an unsaved blow. A saved zero balance
+is treated as inactive only on the refresh that sees a previously confirmed
+event deplete with its token unchanged; an old zero or missing record does not
+prove the pit is still inactive. The shipped persistence upsert can update
+quantity without updating the original clock token. Do not infer an active
+field or a countdown from the configured cap, missing rows, or public timing
+estimates. No passive activation signal has been verified from the default
+game logs or shared map-marker records.
 
 If the sentinel is reached, the snapshot supplies no evidence of absence.
 Candidate-only sites without positive evidence stay unknown. The radar
@@ -122,7 +131,7 @@ and ready Deep Desert instance. Do not force a blow or change game settings.
   `verifiedHeightCm`; keep the independently sourced horizontal coordinates
   as they were. Mark a repeated site in another layout only when the exact
   build, unwrapped location and large spawner are independently corroborated.
-  Rebuild the atlas and verify the exact-key inactive path with a local
+  Rebuild the atlas and verify the exact-key and bounded fallback paths with a local
   fixture. Do not publish live activity, server identifiers, or raw logs.
 
 ## Adding a layout

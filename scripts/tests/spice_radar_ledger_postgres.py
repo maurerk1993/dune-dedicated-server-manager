@@ -133,6 +133,24 @@ def exercise(docker, container, source, baseline=None):
     expect(psql(docker, container, source, ids=(second,), xys=xys, need_coverage=False),
            f"{second}|6200|2500000", "radar-complete")
 
+    # An alternate height at the same XY returns exactly one additional state
+    # from the complete snapshot, even with the same key in another instance.
+    # A miss at the provisional XYZ must not hide that persisted deposit.
+    provisional = key(-501)
+    alternate = key(5, OTHER_XY)
+    reset(docker, container, [*filler, (first, MAP, DIMENSION), (alternate, MAP, DIMENSION),
+                               (first, "HaggaBasin", DIMENSION), (first, MAP, DIMENSION + 1)])
+    psql(docker, container, f"""
+      UPDATE dune.resourcefield_state SET spawn_time = 1234.25, value_remaining = 88000
+      WHERE field_id = {first} AND map = '{MAP}' AND dimension_index = {DIMENSION};
+    """)
+    expect(psql(docker, container, source, ids=(provisional, alternate), xys=xys),
+           f"{alternate}|6200|2500000",
+           f"occupied|{KEY_XY}|{first}|1", f"occupied|{OTHER_XY}|{alternate}|1",
+           f"covered-field|{KEY_XY}|{first}|1234.25|88000", "coverage-complete", "radar-complete")
+    expect(psql(docker, container, source, ids=(provisional, alternate), xys=xys, need_coverage=False),
+           f"{alternate}|6200|2500000", "radar-complete")
+
     # The 129th row is itself a candidate in the selected instance. Overflow
     # suppresses both it and the early matches, but preserves exact lookups,
     # including the exact hit at the end.
@@ -140,6 +158,8 @@ def exercise(docker, container, source, baseline=None):
     reset(docker, container, [*rows, (last, MAP, DIMENSION)])
     actual = psql(docker, container, source, ids=(last,), xys=xys)
     expect(actual, f"{last}|6200|2500000", "coverage-over-budget", "radar-complete")
+    expect(psql(docker, container, source, ids=(provisional,), xys=xys),
+           "coverage-over-budget", "radar-complete")
 
     reset(docker, container, rows, pk="map,dimension_index,field_id")
     expect(psql(docker, container, source, ids=(second,), xys=xys))
@@ -178,9 +198,10 @@ def exercise(docker, container, source, baseline=None):
     assert len(limits) == 1 and limits[0]["Node Type"] == "Limit", limits
     assert limits[0]["Actual Rows"] == 129
     scan, = limits[0]["Plans"]
-    assert scan["Node Type"] == "Index Only Scan", scan
+    assert scan["Node Type"] == "Index Scan", scan
     assert scan["Index Name"] == "resourcefield_state_pkey", scan
     assert scan["Actual Rows"] == 129 and "Filter" not in scan, scan
+    assert sum(node.get("Relation Name") == "resourcefield_state" for node in tree) == 1, tree
 
     if baseline is not None:
         old_sql = "WITH RECURSIVE bands" + baseline.split("WITH RECURSIVE bands", 1)[1]
@@ -193,7 +214,8 @@ def exercise(docker, container, source, baseline=None):
               "128-row fixture; candidate absence now resolves under the cap.")
 
     print("PASS: real PostgreSQL; empty/128/129 rows, signed IDs, >32 heights, "
-          "overlap, map/dimension isolation, wrong PK, exact evidence on overflow, and 129-row PK plan.")
+          "unique alternate heights, overlap, map/dimension isolation, wrong PK, "
+          "no fallback state on overflow/conflict, exact evidence on overflow, and one 129-row PK scan.")
 
 
 def main():

@@ -50,17 +50,20 @@ WHERE field_id = ANY (:'ids'::bigint[])
 -- sentinel, not evidence: keep at most 128 rows' worth of coverage and
 -- discard every occupancy result on overflow. Materialize the cap before
 -- filtering by map, dimension or horizontal key so a dirty/large ledger
--- cannot skip an unknown number of unrelated rows to find a match.
+-- cannot skip an unknown number of unrelated rows to find a match. Project
+-- field state from that same walk so no second scan is needed to resolve a
+-- candidate whose verified horizontal position has a different height.
 WITH ledger AS MATERIALIZED (
-    SELECT field_id, map, dimension_index
+    SELECT field_id, map, dimension_index, spawn_time, value_remaining
     FROM dune.resourcefield_state
     WHERE field_id >= '-9223372036854775808'::bigint
     ORDER BY field_id, map, dimension_index
     LIMIT 129
 ), coverage AS MATERIALIZED (
     SELECT count(*) < 129 AS complete FROM ledger
-), occupied AS (
-    SELECT field_id & 4398046511103::bigint AS xy, min(field_id) AS min_id, count(*) AS entries
+), occupied AS MATERIALIZED (
+    SELECT field_id & 4398046511103::bigint AS xy, min(field_id) AS min_id, count(*) AS entries,
+           min(spawn_time) AS spawn_time, min(value_remaining) AS value_remaining
     FROM ledger
     WHERE (SELECT complete FROM coverage)
       AND map = :'map' AND dimension_index = :'dim'::integer
@@ -71,7 +74,13 @@ SELECT line FROM (
     SELECT 0 AS position, xy, 'occupied|' || xy || '|' || min_id || '|' || entries AS line
     FROM occupied
     UNION ALL
-    SELECT 1, NULL::bigint, CASE WHEN complete THEN 'coverage-complete' ELSE 'coverage-over-budget' END
+    -- Only a single row at the horizontal key can identify its full ID.
+    -- Already requested exact IDs use the existing result above.
+    SELECT 1, xy, 'covered-field|' || xy || '|' || min_id || '|' || spawn_time || '|' || value_remaining
+    FROM occupied
+    WHERE entries = 1 AND NOT (min_id = ANY (:'ids'::bigint[]))
+    UNION ALL
+    SELECT 2, NULL::bigint, CASE WHEN complete THEN 'coverage-complete' ELSE 'coverage-over-budget' END
     FROM coverage
 ) reply
 ORDER BY position, xy;
