@@ -6,12 +6,22 @@ SET LOCAL statement_timeout = '5s';
 SET LOCAL lock_timeout = '1s';
 SET LOCAL idle_in_transaction_session_timeout = '5s';
 SET LOCAL enable_seqscan = off;
+SET LOCAL row_security = off;
 -- Refuse to read game rows if a patch changes the cheap lookup path.
 SELECT EXISTS (
     SELECT 1 FROM pg_catalog.pg_index i
+    JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+    JOIN pg_catalog.pg_am am ON am.oid = idx.relam AND am.amname = 'btree'
+    JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
     WHERE i.indrelid = pg_catalog.to_regclass('dune.resourcefield_state')
+      AND tbl.relkind = 'r' AND NOT tbl.relhassubclass
+      AND NOT tbl.relrowsecurity AND NOT tbl.relforcerowsecurity
+      AND NOT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhparent = tbl.oid
+      )
       AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indislive
       AND i.indpred IS NULL AND i.indnkeyatts = 3
+      AND i.indoption::text = '0 0 0'
       AND pg_catalog.pg_get_indexdef(i.indexrelid,1,true) = 'field_id'
       AND pg_catalog.pg_get_indexdef(i.indexrelid,2,true) = 'map'
       AND pg_catalog.pg_get_indexdef(i.indexrelid,3,true) = 'dimension_index'
@@ -36,37 +46,35 @@ FROM dune.resourcefield_state
 WHERE field_id = ANY (:'ids'::bigint[])
   AND map = :'map' AND dimension_index = :'dim'::integer;
 \if :need_coverage
--- The stable reusable part of a reviewed large site's ID is its low 42
--- X/Y bits. Altitude and sign occupy the upper 22. Skipping directly to
--- the next signed PK range takes one ordered index seek per occupied band,
--- even when thousands of rows share a height. Never scan by a bit mask.
-WITH RECURSIVE bands(n,b) AS (
-  (SELECT 1, field_id >> 42 FROM dune.resourcefield_state ORDER BY field_id LIMIT 1)
-  UNION ALL
-  SELECT n+1, next.id >> 42
-  FROM bands CROSS JOIN LATERAL (
-    SELECT field_id AS id FROM dune.resourcefield_state
-    WHERE field_id >= CASE WHEN b < 2097151 THEN ((b+1) << 42) ELSE NULL::bigint END
-    ORDER BY field_id LIMIT 1
-  ) AS next
-  WHERE n <= 32
+-- One ordered walk of the signed primary key. The 129th visible row is a
+-- sentinel, not evidence: keep at most 128 rows' worth of coverage and
+-- discard every occupancy result on overflow. Materialize the cap before
+-- filtering by map, dimension or horizontal key so a dirty/large ledger
+-- cannot skip an unknown number of unrelated rows to find a match.
+WITH ledger AS MATERIALIZED (
+    SELECT field_id, map, dimension_index
+    FROM dune.resourcefield_state
+    WHERE field_id >= '-9223372036854775808'::bigint
+    ORDER BY field_id, map, dimension_index
+    LIMIT 129
+), coverage AS MATERIALIZED (
+    SELECT count(*) < 129 AS complete FROM ledger
+), occupied AS (
+    SELECT field_id & 4398046511103::bigint AS xy, min(field_id) AS min_id, count(*) AS entries
+    FROM ledger
+    WHERE (SELECT complete FROM coverage)
+      AND map = :'map' AND dimension_index = :'dim'::integer
+      AND (field_id & 4398046511103::bigint) = ANY (:'xys'::bigint[])
+    GROUP BY field_id & 4398046511103::bigint
 )
-SELECT count(*) <= 32 AND count(*) * cardinality(:'xys'::bigint[]) <= 256 AS bounded,
-       coalesce(array_agg(b), '{}'::bigint[]) AS altitude_bands FROM bands \gset
-\if :bounded
--- Materialize <=256 integer keys *before* the game-row query. No joins to
--- the ledger, cross-table scans, game functions, or writes.
-SELECT coalesce(array_agg((b << 42) | xy), '{}'::bigint[]) AS expanded_ids
-FROM unnest(:'altitude_bands'::bigint[]) z(b), unnest(:'xys'::bigint[]) s(xy) \gset
-SELECT 'occupied', field_id & 4398046511103::bigint, min(field_id), count(*)
-FROM dune.resourcefield_state
-WHERE field_id = ANY (:'expanded_ids'::bigint[])
-  AND map = :'map' AND dimension_index = :'dim'::integer
-GROUP BY field_id & 4398046511103::bigint;
-\echo coverage-complete
-\else
-\echo coverage-over-budget
-\endif
+SELECT line FROM (
+    SELECT 0 AS position, xy, 'occupied|' || xy || '|' || min_id || '|' || entries AS line
+    FROM occupied
+    UNION ALL
+    SELECT 1, NULL::bigint, CASE WHEN complete THEN 'coverage-complete' ELSE 'coverage-over-budget' END
+    FROM coverage
+) reply
+ORDER BY position, xy;
 \endif
 \echo radar-complete
 \endif

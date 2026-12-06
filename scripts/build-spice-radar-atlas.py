@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "scripts/data/spice-radar-reviewed-sites.json"
 ATLAS = ROOT / "crates/dune-manager-core/data/spice-radar-layouts.json"
 MODELS = {"observedBalanceTransitions", "boundedUniverseClock"}
+AXIS_BITS = 21
 
 
 def integer(value):
@@ -26,8 +27,8 @@ def integer(value):
 
 def field_id(x, y, z):
     """Pack Unreal cm per axis; do not use a lossy inverse at the map edge."""
-    mask = (1 << 21) - 1
-    return str((x & mask) | ((y & mask) << 21) | ((z & mask) << 42))
+    mask = (1 << AXIS_BITS) - 1
+    return str((x & mask) | ((y & mask) << AXIS_BITS) | ((z & mask) << (2 * AXIS_BITS)))
 
 
 def survey_position(site, bounds, tie):
@@ -76,7 +77,7 @@ def compile_atlas(source):
         sites = row["largeSites"]
         if not isinstance(sites, list) or not 1 <= len(sites) <= 32:
             raise ValueError("review a nonempty, bounded large-spawner set")
-        pits, ids, coords = [], set(), set()
+        pits, packed_xy = [], set()
         for site in sites:
             if "reuseSectorFromLayout" in site:
                 origin = site["reuseSectorFromLayout"]
@@ -96,14 +97,22 @@ def compile_atlas(source):
             sector = f"{'IHGFEDCBA'[line]}{col + 1}"
             if site["sector"] != sector:
                 raise ValueError(f"world position and independently checked sector disagree: {sector}")
-            fid = field_id(x, y, z)
-            if fid in ids or (x, y) in coords:
+            horizontal_key = field_id(x, y, 0)
+            if horizontal_key in packed_xy:
                 raise ValueError("duplicate/aliased field or world position")
-            ids.add(fid)
-            coords.add((x, y))
+            packed_xy.add(horizontal_key)
             if "reuseSectorFromLayout" not in site:
                 anchors.setdefault((build, layout, sector), []).append((x, y, z))
             known = site.get("verifiedFieldId")
+            if "verifiedHeightCm" in site:
+                # Keep the reviewed unwrapped XY (and its source) separate from
+                # the exact observed height. Never promote a height guess.
+                height = site["verifiedHeightCm"]
+                half = 1 << (AXIS_BITS - 1)
+                if known is None or not integer(height) or not -half <= height < half:
+                    raise ValueError("verified height needs a valid signed height and exact field ID")
+                z = height
+            fid = field_id(x, y, z)
             if known is not None and known != fid:
                 raise ValueError("field ID does not agree with packed reviewed coordinates")
             pit = {"fieldId": known, "x": (x - west) / (east - west), "y": (y - north) / (south - north)}
