@@ -24,6 +24,7 @@ export type SpiceRadarSnapshot = {
   validUntil: string | null; // Rotation boundary, not the next refresh time.
   note: string | null;
   lastStormStartedAt?: string | null; // Observed Deep Desert weather event, UTC.
+  stormLogStatus?: "sampled" | "unavailable"; // Missing on earlier collectors; never assume a successful sample.
   pits: SpicePit[];
   offAtlasCandidates?: OffAtlasCandidate[];
 };
@@ -123,8 +124,12 @@ export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarS
     radarFresh(previous.snapshot, sampledAt) && sampledAt >= Date.parse(previous.snapshot.collectedAt);
   // The collector owns last-seen retention for its verified rotation and
   // container. A null reading must supersede a previously displayed start.
-  const lastStormMs = snapshot.layoutKey && snapshot.validUntil && snapshot.lastStormStartedAt != null
+  const sampledLog = snapshot.layoutKey && snapshot.validUntil && snapshot.stormLogStatus === "sampled";
+  const lastStormMs = sampledLog && snapshot.lastStormStartedAt != null
     ? stormStartMs(snapshot.lastStormStartedAt, Math.min(now, sampledAt)) : null;
+  // A rejected timestamp is not evidence that the sampled log contained no start.
+  const stormLogStatus = sampledLog && (snapshot.lastStormStartedAt == null || lastStormMs !== null)
+    ? "sampled" : "unavailable";
   const firstSeen = new Map<string, number>();
   for (const pit of snapshot.pits) {
     if (pit.state !== "active") continue;
@@ -133,7 +138,7 @@ export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarS
       ? previous?.firstSeen.get(pit.id) : undefined;
     firstSeen.set(pit.id, since ?? sampledAt);
   }
-  return { snapshot: { ...snapshot, offAtlasCandidates: normalizeCandidates(snapshot) }, firstSeen, lastStormMs };
+  return { snapshot: { ...snapshot, stormLogStatus, offAtlasCandidates: normalizeCandidates(snapshot) }, firstSeen, lastStormMs };
 }
 
 /** Coalesce manual, automatic and remount requests. Entries contain only pending work. */

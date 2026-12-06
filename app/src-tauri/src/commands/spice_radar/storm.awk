@@ -11,7 +11,9 @@ BEGIN {
     if (!match(msg, /^\[[0-9][0-9][0-9][0-9]\.[0-9][0-9]\.[0-9][0-9]-[0-9][0-9]\.[0-9][0-9]\.[0-9][0-9]:[0-9][0-9][0-9]\]/)) next
     stamp = substr(msg, 2, RLENGTH - 2)
     msg = substr(msg, RLENGTH + 1)
-    sub(/^\[[[:blank:]0-9]+\]/, "", msg)
+    # The live server prefixes the category with several consecutive numeric
+    # tags. Do not strip arbitrary bracketed text from a log message.
+    sub(/^(\[[[:blank:]]*[0-9]+[[:blank:]]*\])+/, "", msg)
     sub(/^[[:blank:]]*/, "", msg)
     if (msg == wanted && stamp > newest) newest = stamp
 }

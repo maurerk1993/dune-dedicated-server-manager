@@ -5,21 +5,37 @@ import { acceptRadar, formatFieldBalance, formatStormElapsed, radarActivitySumma
 const now = Date.UTC(2030, 0, 1);
 const iso = n => new Date(n).toISOString();
 const pit = { id: "test-pit", state: "active", x: 0.50, y: 0.40, activityKey: "test-event" };
-const snapshot = (changes = {}) => ({ collectedAt: iso(now), layoutKey: "sample-cycle", layoutLabel: "Sample", validUntil: iso(now + 86400000), note: null, pits: [pit], ...changes });
+const snapshot = (changes = {}) => ({ collectedAt: iso(now), layoutKey: "sample-cycle", layoutLabel: "Sample", validUntil: iso(now + 86400000), note: null, stormLogStatus: "sampled", pits: [pit], ...changes });
 
 test("storm timer accepts only past UTC observations on a current scoped reading", () => {
   const start = now - 1842_000;
   const first = acceptRadar(null, snapshot({ lastStormStartedAt: iso(start) }), now);
   assert.equal(first.lastStormMs, start);
+  assert.equal(first.snapshot.stormLogStatus, "sampled");
   assert.equal(acceptRadar(first, snapshot({ lastStormStartedAt: iso(start).replace("Z", "+00:00") }), now).lastStormMs, start);
   for (const value of [undefined, null, now, "", "2029-02-30T12:00:00Z", "2029-12-30", "2029-12-30T15:31:04", iso(now + 1000)]) {
     const reading = acceptRadar(first, snapshot({ lastStormStartedAt: value }), now);
     assert.equal(reading.lastStormMs, null);
+    assert.equal(reading.snapshot.stormLogStatus, value == null ? "sampled" : "unavailable");
     assert.equal(reading.snapshot.pits[0].state, "active");
   }
   assert.equal(acceptRadar(first, snapshot({ layoutKey: "different-run", lastStormStartedAt: null }), now).lastStormMs, null);
   assert.equal(acceptRadar(first, snapshot({ layoutKey: null, validUntil: null, pits: [], lastStormStartedAt: iso(start) }), now).lastStormMs, null);
   assert.equal(acceptRadar(first, snapshot({ collectedAt: iso(now - 2000), lastStormStartedAt: iso(now - 1000) }), now).lastStormMs, null);
+});
+
+test("only a scoped, successful storm-log sample may report that no start was found", () => {
+  const event = iso(now - 1800000);
+  const previous = acceptRadar(null, snapshot({ lastStormStartedAt: event }), now);
+  for (const status of ["unavailable", undefined, null, "unknown"]) {
+    for (const timestamp of [null, event]) {
+      const reading = acceptRadar(previous, snapshot({ stormLogStatus: status, lastStormStartedAt: timestamp }), now);
+      assert.equal(reading.lastStormMs, null, "do not carry over a stale time or accept one from an unavailable source");
+      assert.equal(reading.snapshot.stormLogStatus, "unavailable");
+    }
+  }
+  assert.equal(acceptRadar(previous, snapshot({ layoutKey: null, validUntil: null, pits: [] }), now).snapshot.stormLogStatus, "unavailable");
+  assert.throws(() => acceptRadar(previous, snapshot({ validUntil: iso(now) }), now), /Expired/);
 });
 
 test("storm clock reports elapsed time, never a countdown", () => {
