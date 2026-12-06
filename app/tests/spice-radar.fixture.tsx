@@ -8,6 +8,7 @@ import "../src/styles.css";
 declare global { interface Window { mode: string; reads: number; closeRadar: () => void; } }
 window.mode = "fresh";
 window.reads = 0;
+const sampleStorm = new Date(Date.now() - (18 * 60 + 42) * 1000).toISOString();
 mockIPC(async cmd => {
   if (cmd !== "remote_spice_radar") throw Error("Unexpected command");
   window.reads++;
@@ -19,6 +20,7 @@ mockIPC(async cmd => {
        { id: "sample-2", x: .03, y: .96, state: "inactive" }];
   return { layoutKey: mode === "rotate" ? "sample-next" : "sample-cycle", layoutLabel: "Sample",
     collectedAt: new Date(at).toISOString(), validUntil: new Date(at + (mode === "expire" ? 3000 : 86400000)).toISOString(),
+    lastStormStartedAt: mode === "rotate" || mode === "no-storm" ? null : mode === "malformed" ? "invalid" : sampleStorm,
     offAtlasCandidates: mode === "rotate" || mode === "expire" ? [
       { id: "example-a", sectors: ["D3", "G7"], remainingResourceUnits: "9007199254740993" },
       { id: "example-b", sectors: ["B3"], remainingResourceUnits: "240000" },

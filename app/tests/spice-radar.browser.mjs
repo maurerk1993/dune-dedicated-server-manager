@@ -16,6 +16,16 @@ try {
   const candidates = page.getByRole("region", {name:"Saved readings outside known pits"});
   assert.equal(await candidates.count(),0,"absent optional data leaves the normal map unchanged");
   assert.equal(await page.evaluate(() => window.reads),1,"StrictMode coalesces the first read");
+  const storm = page.getByRole("group", {name:"Last sandstorm started"});
+  const stormClock = storm.getByRole("timer");
+  const firstElapsed = await stormClock.innerText();
+  assert.match(firstElapsed, /18m \d\ds ago/);
+  const started = await storm.locator("time").getAttribute("datetime");
+  assert.ok(started && started.endsWith("Z"));
+  assert.match(await storm.locator("time").innerText(), /local/);
+  await page.clock.fastForward(3100);
+  assert.notEqual(await stormClock.innerText(), firstElapsed);
+  assert.equal(await page.evaluate(() => window.reads),1,"elapsed ticking never polls the server");
   await active.hover();
   assert.match(await page.getByRole("tooltip").innerText(),/First seen active at/);
   await active.focus();
@@ -23,13 +33,18 @@ try {
   assert.equal(await page.getByRole("tooltip").count(),0);
   const setMode = mode => page.evaluate(mode=>{window.mode=mode;},mode);
   const refresh = () => page.getByRole("button",{name:"Refresh radar"}).click();
+  await setMode("no-storm"); await refresh();
+  await storm.getByText("No start seen in the recent log").waitFor();
+  assert.equal(await stormClock.count(),0,"null from the collector clears the previous observation");
   await setMode("offline"); await refresh();
   await page.getByText(/could not confirm a current reading/).waitFor();
   assert.equal(await page.locator(".spice-pin").count(),0);
+  assert.equal(await stormClock.count(),0,"no elapsed time on a failed read");
   await setMode("rotate"); await refresh();
   const unknown=page.getByRole("button",{name:"I9, large spice pit, Status unknown"});
   await unknown.waitFor();
   await candidates.waitFor();
+  assert.equal(await stormClock.count(),0,"no timer from the previous map run");
   assert.equal(await candidates.getByRole("listitem").count(),2);
   assert.match(await candidates.innerText(), /Not confirmed in-game\./);
   assert.match(await candidates.innerText(), /Possible sectors: D3 or G7/);
@@ -54,6 +69,7 @@ try {
   await page.getByText(/Last reading expired/).waitFor();
   assert.equal(await active.count(),0);
   assert.equal(await candidates.count(),0,"expiry clears candidates as well as confirmed markers");
+  assert.equal(await stormClock.count(),0,"expiry clears the timer too");
   const hide = flag => page.evaluate(flag => {
     Object.defineProperty(document,"hidden",{configurable:true,value:flag});
     document.dispatchEvent(new Event("visibilitychange"));

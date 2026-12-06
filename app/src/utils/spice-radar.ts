@@ -23,11 +23,12 @@ export type SpiceRadarSnapshot = {
   layoutLabel: string | null;
   validUntil: string | null; // Rotation boundary, not the next refresh time.
   note: string | null;
+  lastStormStartedAt?: string | null; // Observed Deep Desert weather event, UTC.
   pits: SpicePit[];
   offAtlasCandidates?: OffAtlasCandidate[];
 };
 
-export type RadarReading = { snapshot: SpiceRadarSnapshot; firstSeen: Map<string, number> };
+export type RadarReading = { snapshot: SpiceRadarSnapshot; firstSeen: Map<string, number>; lastStormMs: number | null };
 
 const fraction = (n: number) => Number.isFinite(n) && n >= 0 && n <= 1;
 const index = (fraction: number) => Math.min(8, Math.floor(fraction * 9));
@@ -90,6 +91,25 @@ export function radarFresh(snapshot: SpiceRadarSnapshot, now: number) {
   return Date.parse(snapshot.collectedAt) <= now + 5_000 && now < radarDeadline(snapshot);
 }
 
+function stormStartMs(value: string, latest: number) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)$/.test(value)) return null;
+  const at = Date.parse(value);
+  // Date.parse may roll an impossible date (e.g. February 30) into March.
+  return Number.isFinite(at) && at <= latest && new Date(at).toISOString().slice(0, 19) === value.slice(0, 19) ? at : null;
+}
+
+export function formatStormElapsed(start: number, now: number): string | null {
+  if (!Number.isFinite(start) || !Number.isFinite(now) || now < start) return null;
+  const seconds = Math.floor((now - start) / 1000);
+  const minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (days) return `${days}d ${pad(hours % 24)}h ${pad(minutes % 60)}m ${pad(seconds % 60)}s`;
+  if (hours) return `${hours}h ${pad(minutes % 60)}m ${pad(seconds % 60)}s`;
+  if (minutes) return `${minutes}m ${pad(seconds % 60)}s`;
+  return `${seconds}s`;
+}
+
 /** A failed/incomplete read can never turn a previously active pit gray. */
 export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarSnapshot, now: number): RadarReading {
   if (!radarFresh(snapshot, now)) throw new Error("Expired radar snapshot");
@@ -101,6 +121,10 @@ export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarS
   const sampledAt = Date.parse(snapshot.collectedAt);
   const continuous = previous && snapshot.layoutKey && previous.snapshot.layoutKey === snapshot.layoutKey &&
     radarFresh(previous.snapshot, sampledAt) && sampledAt >= Date.parse(previous.snapshot.collectedAt);
+  // The collector owns last-seen retention for its verified rotation and
+  // container. A null reading must supersede a previously displayed start.
+  const lastStormMs = snapshot.layoutKey && snapshot.validUntil && snapshot.lastStormStartedAt != null
+    ? stormStartMs(snapshot.lastStormStartedAt, Math.min(now, sampledAt)) : null;
   const firstSeen = new Map<string, number>();
   for (const pit of snapshot.pits) {
     if (pit.state !== "active") continue;
@@ -109,7 +133,7 @@ export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarS
       ? previous?.firstSeen.get(pit.id) : undefined;
     firstSeen.set(pit.id, since ?? sampledAt);
   }
-  return { snapshot: { ...snapshot, offAtlasCandidates: normalizeCandidates(snapshot) }, firstSeen };
+  return { snapshot: { ...snapshot, offAtlasCandidates: normalizeCandidates(snapshot) }, firstSeen, lastStormMs };
 }
 
 /** Coalesce manual, automatic and remount requests. Entries contain only pending work. */

@@ -1,11 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptRadar, formatFieldBalance, radarActivitySummary, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
+import { acceptRadar, formatFieldBalance, formatStormElapsed, radarActivitySummary, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
 
 const now = Date.UTC(2030, 0, 1);
 const iso = n => new Date(n).toISOString();
 const pit = { id: "test-pit", state: "active", x: 0.50, y: 0.40, activityKey: "test-event" };
 const snapshot = (changes = {}) => ({ collectedAt: iso(now), layoutKey: "sample-cycle", layoutLabel: "Sample", validUntil: iso(now + 86400000), note: null, pits: [pit], ...changes });
+
+test("storm timer accepts only past UTC observations on a current scoped reading", () => {
+  const start = now - 1842_000;
+  const first = acceptRadar(null, snapshot({ lastStormStartedAt: iso(start) }), now);
+  assert.equal(first.lastStormMs, start);
+  assert.equal(acceptRadar(first, snapshot({ lastStormStartedAt: iso(start).replace("Z", "+00:00") }), now).lastStormMs, start);
+  for (const value of [undefined, null, now, "", "2029-02-30T12:00:00Z", "2029-12-30", "2029-12-30T15:31:04", iso(now + 1000)]) {
+    const reading = acceptRadar(first, snapshot({ lastStormStartedAt: value }), now);
+    assert.equal(reading.lastStormMs, null);
+    assert.equal(reading.snapshot.pits[0].state, "active");
+  }
+  assert.equal(acceptRadar(first, snapshot({ layoutKey: "different-run", lastStormStartedAt: null }), now).lastStormMs, null);
+  assert.equal(acceptRadar(first, snapshot({ layoutKey: null, validUntil: null, pits: [], lastStormStartedAt: iso(start) }), now).lastStormMs, null);
+  assert.equal(acceptRadar(first, snapshot({ collectedAt: iso(now - 2000), lastStormStartedAt: iso(now - 1000) }), now).lastStormMs, null);
+});
+
+test("storm clock reports elapsed time, never a countdown", () => {
+  for (const [seconds, expected] of [[0, "0s"], [2, "2s"], [60, "1m 00s"], [1122, "18m 42s"], [3601, "1h 00m 01s"], [90061, "1d 01h 01m 01s"]]) {
+    assert.equal(formatStormElapsed(now - seconds * 1000, now), expected);
+  }
+  assert.equal(formatStormElapsed(now + 5000, now), null);
+  assert.equal(formatStormElapsed(NaN, now), null);
+});
 
 test("mapped sites with missing activity are not reported as zero active or confirmed inactive", () => {
   const summary = (...states) => radarActivitySummary(states.map(state => ({ state })));

@@ -128,6 +128,30 @@ Verify a candidate in-game and corroborate its build, layout and position
 before using it to amend the bundled atlas. Do not ship live observations as
 atlas data without that verification.
 
+## Ordinary sandstorm timer
+
+The desktop can show the elapsed time since the most recent ordinary
+Deep Desert sandstorm **start** it observed. Its source is the normal
+`LogSandStorm` actor BeginPlay event, not an auto-spawn request, a player
+warning, a Coriolis event, or a storm end. The collector matches the ready
+Deep Desert partition and dimension, validates the clock and observation
+window, and samples only the tail of that running partition's existing log.
+Only the validated time is returned to the desktop. No raw log, player data,
+database change, extra polling service, or logging override is required.
+Missing evidence is not a claim that no storm occurred.
+
+The packaged Deep Desert sandbox settings for build `2196818-0-shipping`
+sample a 55–65 minute delay, with a Coriolis blackout guard. This interval is
+not a reliable countdown from the last observed start. The precise next UTC
+schedule and start/end coordinates are logged at **Verbose** level in that
+build. Both are evaluated only with synthetic offline fixtures
+(`app/tests/sandstorm-forecast-offline.test.mjs`); neither is collected or
+displayed in production. A route requires checking the signed world
+coordinates and sweep orientation against the in-game marker. A future
+countdown would require a fresh explicit server schedule, not an estimate
+from the configured range. Do not enable verbose production logging without
+separate approval.
+
 For a local regression of the actual SQL, run
 `python -B scripts/tests/spice_radar_ledger_postgres.py --compare-v0.11.0`.
 This optional fixture uses an already-cached PostgreSQL image on a local Docker

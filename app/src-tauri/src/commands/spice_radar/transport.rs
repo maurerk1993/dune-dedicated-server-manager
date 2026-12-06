@@ -8,6 +8,9 @@ use tokio::{
 
 use crate::dto::RemoteServerActionRequest;
 
+pub(super) const CONTEXT_UNAVAILABLE: &str =
+    "The battlegroup is not healthy or there is no single ready Deep Desert instance.";
+
 pub(super) fn dns_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 253
@@ -106,7 +109,7 @@ pub(super) async fn probe(
         if result.len() > 16384 {return Err("Unexpected radar response size.");}
         match child.wait().await.map_err(|_| "Radar connection failed.")?.code() {
             Some(0) => String::from_utf8(result).map_err(|_| "Unrecognized radar response."),
-            Some(21) => Err("The battlegroup is not healthy or there is no single ready Deep Desert instance."),
+            Some(21) => Err(CONTEXT_UNAVAILABLE),
             Some(22) => Err("Current Deep Desert startup metadata is unavailable."),
             Some(255) => Err("SSH connection or host verification failed. Verify the VM's host key in your OpenSSH known_hosts."),
             _ => Err("The server could not provide a complete read-only radar snapshot."),
