@@ -3,7 +3,7 @@ import { getRemoteSpiceRadar } from "../../services/tauri";
 import type { RemoteServerRecord } from "../../types/server";
 import { remoteServerActionRequest } from "../../utils/remote-server";
 import {
-  acceptRadar, RADAR_POLL_MS, RADAR_ROWS, radarActivitySummary, radarDeadline, radarRemaining, radarSector, singleFlightRadar,
+  acceptRadar, formatFieldBalance, RADAR_POLL_MS, RADAR_ROWS, radarActivitySummary, radarDeadline, radarRemaining, radarSector, singleFlightRadar,
   type RadarReading, type SpicePit, type SpiceRadarSnapshot,
 } from "../../utils/spice-radar";
 import ActionButton from "../ui/ActionButton";
@@ -124,6 +124,7 @@ function RadarMap({ reading, note }: { reading: RadarReading | null; note: strin
   const [openPit, setOpenPit] = useState<string | null>(null);
   const snapshot = reading?.snapshot;
   const pits = snapshot?.pits ?? [];
+  const candidates = snapshot?.offAtlasCandidates ?? [];
   const pit = pits.find(p => p.id === openPit);
   const since = pit && reading?.firstSeen.get(pit.id);
   const remaining = pit && radarRemaining(pit);
@@ -134,6 +135,20 @@ function RadarMap({ reading, note }: { reading: RadarReading | null; note: strin
         <span>{[snapshot?.layoutLabel, snapshot && `Checked ${clock(Date.parse(snapshot.collectedAt))}`].filter(Boolean).join(" · ")}</span>
       </div>
       {pits.length > 0 && note && <p className="spice-radar-caption" role="status">{note}</p>}
+      {candidates.length > 0 && (
+        <section className="spice-radar-candidates" aria-labelledby="spice-candidates-title">
+          <h3 id="spice-candidates-title">Saved readings outside known pits</h3>
+          <p>Not confirmed in-game. A saved balance does not establish the field’s size or whether it is active.</p>
+          <ul>
+            {candidates.map(candidate => (
+              <li key={candidate.id}>
+                <strong>{candidate.sectors.length === 1 ? "Possible sector:" : "Possible sectors:"} {candidate.sectors.join(" or ")}</strong>
+                <span>{formatFieldBalance(candidate.remainingResourceUnits)} saved field units</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="spice-radar-map" role="group" aria-label="Deep Desert map, columns 1 to 9 west to east, rows I to A north to south"
         onPointerDown={event => { if (!(event.target as Element).closest(".spice-pin")) setOpenPit(null); }}
         onKeyDown={event => { if (event.key === "Escape") setOpenPit(null); }}>

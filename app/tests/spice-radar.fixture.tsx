@@ -19,6 +19,10 @@ mockIPC(async cmd => {
        { id: "sample-2", x: .03, y: .96, state: "inactive" }];
   return { layoutKey: mode === "rotate" ? "sample-next" : "sample-cycle", layoutLabel: "Sample",
     collectedAt: new Date(at).toISOString(), validUntil: new Date(at + (mode === "expire" ? 3000 : 86400000)).toISOString(),
+    offAtlasCandidates: mode === "rotate" || mode === "expire" ? [
+      { id: "example-a", sectors: ["D3", "G7"], remainingResourceUnits: "9007199254740993" },
+      { id: "example-b", sectors: ["B3"], remainingResourceUnits: "240000" },
+    ] : mode === "malformed" ? [{ id: "bad", sectors: ["G10"], remainingResourceUnits: true }] : undefined,
     note: mode === "rotate" ? "Sample: one site has no reliable activity reading." : null, pits };
 });
 const fixture: RemoteServerRecord = { type: "ubuntu", id: "sample", name: "Sample", host: "example.invalid", user: "",

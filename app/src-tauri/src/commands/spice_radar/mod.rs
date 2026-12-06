@@ -21,6 +21,12 @@ const SQL: &str = include_str!("fields.sql");
 const MAX_PITS: usize = 32;
 // The SQL reads at most this many visible ledger rows plus one sentinel.
 const COVERAGE_ROW_LIMIT: usize = 128;
+const OFF_ATLAS_LIMIT: usize = 8;
+// Reviewed baked totals for the pinned game build. Amounts alone do not prove
+// the type, position, or live state of a saved deposit.
+const OFF_ATLAS_BUILD: &str = "2196818-0-shipping";
+const MEDIUM_FIELD_CAPACITY: i64 = 150_000;
+const LARGE_FIELD_CAPACITY: i64 = 2_500_000;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +58,13 @@ impl Site {
             .as_deref()
             .or(self.candidate_field_id.as_deref())
     }
+}
+
+fn can_check_off_atlas(layout: &Layout) -> bool {
+    layout.build == OFF_ATLAS_BUILD
+        && layout.activity_model.as_deref() == Some("boundedUniverseClock")
+        && !layout.pits.is_empty()
+        && layout.pits.iter().all(|site| site.lookup().is_some())
 }
 
 fn atom(s: &str) -> bool {
@@ -166,14 +179,29 @@ struct Pit {
     activity_key: Option<String>,
     remaining_resource_units: Option<String>,
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OffAtlasCandidate {
+    id: String,
+    sectors: Vec<String>,
+    remaining_resource_units: String,
+}
+
 const XY_MASK: i64 = (1_i64 << 42) - 1;
 type Occupancy = HashMap<i64, (i64, usize)>;
+struct OffAtlasRecord {
+    field_id: i64,
+    token: u64,
+    remaining: i64,
+}
 #[derive(Default)]
 struct FieldBatch {
     fields: HashMap<String, Field>,
     clock: Option<FarmClock>,
     occupancy: Option<Occupancy>,
     over_budget: bool,
+    off_atlas: Vec<OffAtlasRecord>,
+    off_atlas_over_budget: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,6 +212,7 @@ pub struct RadarSnapshot {
     valid_until: Option<String>,
     note: Option<String>,
     pits: Vec<Pit>,
+    off_atlas_candidates: Vec<OffAtlasCandidate>,
 }
 fn iso(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -196,6 +225,7 @@ fn unavailable(note: &str) -> RadarSnapshot {
         valid_until: None,
         note: Some(note.to_owned()),
         pits: vec![],
+        off_atlas_candidates: vec![],
     }
 }
 
@@ -236,7 +266,7 @@ fn observations(
 ) -> Option<FieldBatch> {
     let mut rows = text.lines().collect::<Vec<_>>();
     if rows.pop() != Some("radar-complete")
-        || rows.len() > 3 * layout.pits.len() + 2
+        || rows.len() > 3 * layout.pits.len() + 2 + OFF_ATLAS_LIMIT
         || !(cycle.start..cycle.end).contains(&now)
     {
         return None;
@@ -245,6 +275,16 @@ fn observations(
     let mut clock = None;
     let mut occupied = Occupancy::new();
     let mut alternate_heights = HashMap::new();
+    let known_xys: HashSet<i64> = layout
+        .pits
+        .iter()
+        .filter_map(Site::lookup)
+        .filter_map(|id| id.parse::<i64>().ok())
+        .map(|id| id & XY_MASK)
+        .collect();
+    let mut off_atlas = Vec::new();
+    let mut off_atlas_ids = HashSet::new();
+    let mut off_atlas_over_budget = false;
     let covered = if rows.last() == Some(&"coverage-complete") {
         rows.pop();
         true
@@ -260,6 +300,39 @@ fn observations(
     for line in rows {
         let mut cols = line.split('|');
         let mut id = cols.next()?;
+        if matches!(id, "off-atlas" | "off-atlas-over-budget") {
+            if !covered || !can_check_off_atlas(layout) || off_atlas_over_budget {
+                return None;
+            }
+            if id == "off-atlas-over-budget" {
+                if cols.next().is_some() || !off_atlas.is_empty() {
+                    return None;
+                }
+                off_atlas_over_budget = true;
+            } else {
+                let id = cols.next()?;
+                let field_id = id.parse::<i64>().ok()?;
+                let spawn = cols.next()?.parse::<f64>().ok()?;
+                let remaining = cols.next()?.parse::<i64>().ok()?;
+                if cols.next().is_some()
+                    || id != field_id.to_string()
+                    || known_xys.contains(&(field_id & XY_MASK))
+                    || !spawn.is_finite()
+                    || spawn < 0.0
+                    || !(MEDIUM_FIELD_CAPACITY + 1..=LARGE_FIELD_CAPACITY).contains(&remaining)
+                    || off_atlas.len() >= OFF_ATLAS_LIMIT
+                    || !off_atlas_ids.insert(field_id)
+                {
+                    return None;
+                }
+                off_atlas.push(OffAtlasRecord {
+                    field_id,
+                    token: spawn.to_bits(),
+                    remaining,
+                });
+            }
+            continue;
+        }
         if id == "occupied" && covered {
             let xy = cols.next()?.parse::<i64>().ok()?;
             let min_id = cols.next()?.parse::<i64>().ok()?;
@@ -267,12 +340,7 @@ fn observations(
             if cols.next().is_some()
                 || min_id & XY_MASK != xy
                 || !(1..=COVERAGE_ROW_LIMIT).contains(&count)
-                || !layout
-                    .pits
-                    .iter()
-                    .filter_map(Site::lookup)
-                    .filter_map(|s| s.parse::<i64>().ok())
-                    .any(|id| id & XY_MASK == xy)
+                || !known_xys.contains(&xy)
                 || occupied.insert(xy, (min_id, count)).is_some()
             {
                 return None;
@@ -362,7 +430,64 @@ fn observations(
         clock,
         occupancy: covered.then_some(occupied),
         over_budget,
+        off_atlas,
+        off_atlas_over_budget,
     })
+}
+
+fn possible_sectors(field_id: i64) -> Vec<String> {
+    const PERIOD: i64 = 1 << 21;
+    const MASK: i64 = PERIOD - 1;
+    const MAP_MIN: i64 = -1_270_000;
+    const MAP_MAX: i64 = 1_168_400;
+    let axis = |raw: i64| {
+        [-PERIOD, 0, PERIOD]
+            .into_iter()
+            .map(move |offset| raw + offset)
+            .filter(|value| (MAP_MIN..MAP_MAX).contains(value))
+            .map(|value| ((value - MAP_MIN) * 9 / (MAP_MAX - MAP_MIN)) as u8)
+    };
+    let mut sectors = Vec::new();
+    // A signed 21-bit coordinate can wrap at map edges. Show every valid
+    // sector rather than silently plotting the nearest signed representation.
+    for y in axis((field_id >> 21) & MASK) {
+        for x in axis(field_id & MASK) {
+            sectors.push(format!("{}{}", char::from(b'I' - y), x + 1));
+        }
+    }
+    sectors
+}
+
+fn off_atlas_candidates(
+    batch: &FieldBatch,
+    cycle: &Cycle,
+    now: DateTime<Utc>,
+) -> Vec<OffAtlasCandidate> {
+    let Some(clock) = batch.clock else {
+        return Vec::new();
+    };
+    let mut same_xy = HashMap::<i64, usize>::new();
+    for row in &batch.off_atlas {
+        *same_xy.entry(row.field_id & XY_MASK).or_default() += 1;
+    }
+    // Candidates are only projected into this response. No cross-refresh
+    // cache, automatic pin insertion or promotion to a confirmed active pit.
+    batch
+        .off_atlas
+        .iter()
+        .filter(|row| {
+            same_xy.get(&(row.field_id & XY_MASK)) == Some(&1)
+                && clock.in_cycle(row.token, cycle, now)
+        })
+        .filter_map(|row| {
+            let sectors = possible_sectors(row.field_id);
+            (!sectors.is_empty()).then(|| OffAtlasCandidate {
+                id: format!("saved-field-{:016x}", row.field_id as u64),
+                sectors,
+                remaining_resource_units: row.remaining.to_string(),
+            })
+        })
+        .collect()
 }
 
 // At most one prior good snapshot for the selected tab. Taking it before
@@ -493,7 +618,8 @@ fn fields_script(c: &Cycle, l: &Layout, try_coverage: bool) -> String {
         .collect::<Vec<_>>()
         .join(",");
     let coverage = try_coverage && !xys.is_empty();
-    format!("{CONTEXT}\nEXPECTED_RUN='{}'\nEXPECTED_BUILD='{}'\nEXPECTED_PART={}\nEXPECTED_DIM={}\nFIELD_IDS='{{{ids}}}'\nFIELD_MAP='DeepDesert'\nNEED_CLOCK={clock}\nSPATIAL_XYS='{{{xys}}}'\nNEED_COVERAGE={coverage}\n{FIELDS}\n{SQL}\nRADAR_SQL\n",c.run,c.build,c.partition,c.dimension)
+    let off_atlas = coverage && can_check_off_atlas(l);
+    format!("{CONTEXT}\nEXPECTED_RUN='{}'\nEXPECTED_BUILD='{}'\nEXPECTED_PART={}\nEXPECTED_DIM={}\nFIELD_IDS='{{{ids}}}'\nFIELD_MAP='DeepDesert'\nNEED_CLOCK={clock}\nSPATIAL_XYS='{{{xys}}}'\nNEED_COVERAGE={coverage}\nNEED_OFF_ATLAS={off_atlas}\n{FIELDS}\n{SQL}\nRADAR_SQL\n",c.run,c.build,c.partition,c.dimension)
 }
 
 #[tauri::command]
@@ -553,6 +679,7 @@ pub async fn remote_spice_radar(
         layout_label: Some(format!("Layout {:02}", c.layout)),
         note: None,
         pits: Vec::new(),
+        off_atlas_candidates: Vec::new(),
     };
     let Some(l) = l else {
         snapshot.note = Some("No verified large-pit atlas for this game build and layout.".into());
@@ -574,6 +701,13 @@ pub async fn remote_spice_radar(
             Ok(rows) => {
                 let now = Utc::now();
                 readings = observations(&rows, l, &c, now).map(|batch| {
+                    snapshot.off_atlas_candidates = off_atlas_candidates(&batch, &c, now);
+                    if batch.off_atlas_over_budget {
+                        snapshot.note = Some(
+                            "Too many large-sized saved records to report off-atlas candidates safely."
+                                .into(),
+                        );
+                    }
                     let mut s = observe(
                         key.finish(),
                         Instant::now(),
@@ -631,7 +765,7 @@ pub async fn remote_spice_radar(
         });
     }
     if let Some(reading) = readings.as_ref() {
-        if snapshot.pits.iter().any(|p| p.state == State::Unknown) {
+        if snapshot.note.is_none() && snapshot.pits.iter().any(|p| p.state == State::Unknown) {
             let note = if reading.coverage_retry.is_some() {
                 "The resource ledger is over the safe read limit. Unconfirmed pits stay unknown."
             } else {
@@ -675,6 +809,104 @@ mod tests {
                 },
             ],
         }
+    }
+    fn packed_xy(x: i64, y: i64) -> i64 {
+        const MASK: i64 = (1 << 21) - 1;
+        (x & MASK) | ((y & MASK) << 21)
+    }
+
+    #[test]
+    fn off_atlas_sector_conversion_handles_unambiguous_and_wrapped_axes() {
+        assert_eq!(possible_sectors(packed_xy(-500_000, 350_000)), ["D3"]);
+        assert_eq!(
+            possible_sectors(packed_xy(1_100_000, -1_100_000) | (1 << 42)),
+            ["I2", "I9", "A2", "A9"]
+        );
+    }
+
+    #[test]
+    fn full_current_cycle_off_atlas_record_stays_separate_from_mapped_pits() {
+        let a = atlas(ATLAS).unwrap();
+        let l = a.layouts.iter().find(|l| l.layout == 5).unwrap();
+        let c = parse_cycle(
+            &context().replace("12345-0-shipping", OFF_ATLAS_BUILD),
+            now(),
+        )
+        .unwrap();
+        assert!(can_check_off_atlas(l));
+        let origin = c.start.timestamp() - 1000;
+        let id = packed_xy(-500_000, 350_000);
+        let clock = format!("clock|{origin}|0|{}", now().timestamp());
+        let wire = |timer, amount| {
+            format!("{clock}\noff-atlas|{id}|{timer}|{amount}\ncoverage-complete\nradar-complete")
+        };
+        let batch = observations(&wire(1100, 2_500_000), l, &c, now()).unwrap();
+        assert!(batch.fields.is_empty());
+        let candidates = off_atlas_candidates(&batch, &c, now());
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].sectors, ["D3"]);
+        assert_eq!(candidates[0].remaining_resource_units, "2500000");
+        for token in [900, now().timestamp() - origin + 1] {
+            let other = observations(&wire(token, 2_500_000), l, &c, now()).unwrap();
+            assert!(off_atlas_candidates(&other, &c, now()).is_empty());
+        }
+        let no_clock = format!("off-atlas|{id}|1100|2500000\ncoverage-complete\nradar-complete");
+        let batch = observations(&no_clock, l, &c, now()).unwrap();
+        assert!(off_atlas_candidates(&batch, &c, now()).is_empty());
+        for units in [0, 150_000, 2_500_001] {
+            assert!(observations(&wire(1100, units), l, &c, now()).is_none());
+        }
+    }
+
+    #[test]
+    fn off_atlas_requires_full_coverage_and_refuses_ambiguous_rows() {
+        let a = atlas(ATLAS).unwrap();
+        let l = a.layouts.iter().find(|l| l.layout == 5).unwrap();
+        let c = parse_cycle(
+            &context().replace("12345-0-shipping", OFF_ATLAS_BUILD),
+            now(),
+        )
+        .unwrap();
+        let reading = |rows: &str| observations(rows, l, &c, now());
+        let id = packed_xy(-500_000, 350_000);
+        let row = format!("off-atlas|{id}|1100|2500000");
+        let clock = format!(
+            "clock|{}|0|{}",
+            c.start.timestamp() - 1000,
+            now().timestamp()
+        );
+        assert!(reading(&format!("{row}\ncoverage-over-budget\nradar-complete")).is_none());
+        assert!(reading(&format!("{row}\nradar-complete")).is_none());
+        assert!(reading(&format!("{row}\n{row}\ncoverage-complete\nradar-complete")).is_none());
+        assert!(reading(&format!(
+            "{row}\noff-atlas-over-budget\ncoverage-complete\nradar-complete"
+        ))
+        .is_none());
+        let capped = reading("off-atlas-over-budget\ncoverage-complete\nradar-complete").unwrap();
+        assert!(capped.off_atlas_over_budget && capped.off_atlas.is_empty());
+        let other_height = id | (1 << 42);
+        let ambiguous = reading(&format!(
+            "{clock}\n{row}\noff-atlas|{other_height}|1100|2500000\ncoverage-complete\nradar-complete"
+        ))
+        .unwrap();
+        assert!(off_atlas_candidates(&ambiguous, &c, now()).is_empty());
+        let excess = (0..=OFF_ATLAS_LIMIT)
+            .map(|i| format!("off-atlas|{}|1100|2500000", id + i as i64))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(reading(&format!("{excess}\ncoverage-complete\nradar-complete")).is_none());
+        let known_xy = l.pits[0].lookup().unwrap().parse::<i64>().unwrap() & XY_MASK;
+        assert!(reading(&format!(
+            "off-atlas|{known_xy}|1100|2500000\ncoverage-complete\nradar-complete"
+        ))
+        .is_none());
+        assert!(observations(
+            &format!("{row}\ncoverage-complete\nradar-complete"),
+            &sample(),
+            &c,
+            now()
+        )
+        .is_none());
     }
     #[test]
     fn pins_need_exact_integer_ids_and_unique_coordinates() {
@@ -1041,11 +1273,15 @@ mod tests {
             println!("{}: {:?}", cell, pit.state);
             states.insert(cell, pit.state);
         }
+        for candidate in &result.off_atlas_candidates {
+            println!("Off-atlas candidate: {}", candidate.sectors.join(" or "));
+        }
         assert!(!result.pits.is_empty(), "No verified layout returned");
         assert!(
             result.note.as_deref().is_none_or(|note| {
                 note.starts_with("The radar reads saved field records.")
                     || note.starts_with("The resource ledger is over the safe read limit.")
+                    || note.starts_with("Too many large-sized saved records")
             }),
             "The saved field snapshot did not complete"
         );
@@ -1057,6 +1293,19 @@ mod tests {
             assert!(
                 states.get(&expected) == Some(&State::Active),
                 "Expected active sector was not confirmed"
+            );
+        }
+        if let Ok(expected) = std::env::var("DUNE_RADAR_EXPECT_CANDIDATE") {
+            assert!(
+                result
+                    .off_atlas_candidates
+                    .iter()
+                    .any(|candidate| candidate.sectors == [expected.as_str()]),
+                "Expected unique off-atlas sector was not reported as a candidate"
+            );
+            assert!(
+                !states.contains_key(&expected),
+                "Candidate was promoted to a mapped pit"
             );
         }
     }
@@ -1077,6 +1326,7 @@ mod tests {
             "MATERIALIZED",
             "ORDER BY field_id, map, dimension_index",
             "coverage-over-budget",
+            "NEED_OFF_ATLAS=false",
             "FIELD_IDS='{9007199254740993,9007199254740994}'",
         ] {
             assert!(cmd.contains(guard), "{guard}");
@@ -1086,6 +1336,15 @@ mod tests {
             "count(*) < {} AS complete",
             COVERAGE_ROW_LIMIT + 1
         )));
+        let a = atlas(ATLAS).unwrap();
+        let l = a.layouts.iter().find(|l| l.layout == 5).unwrap();
+        let c = parse_cycle(
+            &context().replace("12345-0-shipping", OFF_ATLAS_BUILD),
+            now(),
+        )
+        .unwrap();
+        assert!(fields_script(&c, l, true).contains("NEED_OFF_ATLAS=true"));
+        assert!(fields_script(&c, l, false).contains("NEED_OFF_ATLAS=false"));
     }
     #[test]
     fn shell_arguments_must_be_validated_atoms() {

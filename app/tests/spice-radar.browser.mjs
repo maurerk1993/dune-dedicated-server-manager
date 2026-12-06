@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
 const browser = await chromium.launch({ channel: "msedge", headless: true });
 try {
-  const page = await browser.newPage({ viewport: { width: 720, height: 820 } });
+  const page = await browser.newPage({ viewport: { width: 720, height: 820 }, locale: "en-US" });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const url = new URL("/tests/spice-radar.html", process.env.VITE_TEST_URL || "http://127.0.0.1:1420");
@@ -13,6 +13,8 @@ try {
   await page.goto(url.href);
   const active = page.getByRole("button", {name:"F5, large spice pit, Active", exact:true});
   await active.waitFor();
+  const candidates = page.getByRole("region", {name:"Saved readings outside known pits"});
+  assert.equal(await candidates.count(),0,"absent optional data leaves the normal map unchanged");
   assert.equal(await page.evaluate(() => window.reads),1,"StrictMode coalesces the first read");
   await active.hover();
   assert.match(await page.getByRole("tooltip").innerText(),/First seen active at/);
@@ -27,6 +29,13 @@ try {
   await setMode("rotate"); await refresh();
   const unknown=page.getByRole("button",{name:"I9, large spice pit, Status unknown"});
   await unknown.waitFor();
+  await candidates.waitFor();
+  assert.equal(await candidates.getByRole("listitem").count(),2);
+  assert.match(await candidates.innerText(), /Not confirmed in-game\./);
+  assert.match(await candidates.innerText(), /Possible sectors: D3 or G7/);
+  assert.match(await candidates.innerText(), /Possible sector: B3/);
+  assert.match(await candidates.innerText(), /9,007,199,254,740,993 saved field units/);
+  assert.equal(await page.locator(".spice-pin").count(),2,"off-atlas readings are not drawn as known pits");
   assert.equal(await page.locator(".spice-radar-summary strong").innerText(), "2 large pits · No active pit confirmed · 1 unknown");
   assert.equal(await page.getByRole("button",{name:/large spice pit, Inactive$/}).count(),1);
   const diagnostic = await page.getByText("Sample: one site has no reliable activity reading.").boundingBox();
@@ -39,9 +48,12 @@ try {
   const tooltip=await page.getByRole("tooltip").boundingBox();
   const grid=await page.locator(".spice-field").boundingBox();
   assert.ok(tooltip.x>=grid.x-1 && tooltip.x+tooltip.width<=grid.x+grid.width+1);
-  await setMode("expire"); await refresh(); await active.waitFor(); await page.clock.fastForward(3100);
+  await setMode("malformed"); await refresh(); await active.waitFor();
+  assert.equal(await candidates.count(),0,"bad optional data hides the candidate list only");
+  await setMode("expire"); await refresh(); await candidates.waitFor(); await page.clock.fastForward(3100);
   await page.getByText(/Last reading expired/).waitFor();
   assert.equal(await active.count(),0);
+  assert.equal(await candidates.count(),0,"expiry clears candidates as well as confirmed markers");
   const hide = flag => page.evaluate(flag => {
     Object.defineProperty(document,"hidden",{configurable:true,value:flag});
     document.dispatchEvent(new Event("visibilitychange"));
