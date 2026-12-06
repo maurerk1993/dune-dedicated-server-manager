@@ -300,6 +300,94 @@ pub async fn ms_specialization(
     get_json(&client, port, &path).await
 }
 
+// A currency grant must stay on the selected local tunnel. Never redirect,
+// route through a system proxy, or resend a request after a transport error.
+fn house_scrip_client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(20))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .map_err(|_| "Could not open the House Scrip connection.".to_owned())
+}
+
+fn nonnegative_decimal(value: &str) -> bool {
+    value
+        .parse::<i64>()
+        .is_ok_and(|parsed| parsed >= 0 && parsed.to_string() == value)
+}
+
+fn house_scrip_port(registry: &TunnelRegistry, tunnel_id: &str) -> Result<u16, String> {
+    let tunnels = registry
+        .tunnels
+        .lock()
+        .map_err(|_| "Tunnel registry unavailable.".to_owned())?;
+    tunnels
+        .get(tunnel_id.trim())
+        .filter(|tunnel| tunnel.status.service == "managementApi")
+        .map(|tunnel| tunnel.status.local_port)
+        .ok_or_else(|| "Open the selected server's management service tunnel first.".into())
+}
+
+#[tauri::command]
+pub async fn ms_house_scrip(
+    registry: tauri::State<'_, TunnelRegistry>,
+    tunnel_id: String,
+    character_id: String,
+) -> Result<Value, String> {
+    if !nonnegative_decimal(&character_id) || character_id == "0" {
+        return Err("An exact character selection is required.".into());
+    }
+    let port = house_scrip_port(&registry, &tunnel_id)?;
+    let client = house_scrip_client()?;
+    get_json(
+        &client,
+        port,
+        &format!("/api/admin/house-scrip?characterId={character_id}"),
+    )
+    .await
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HouseScripGrantRequest {
+    character_id: String,
+    controller_id: String,
+    expected_balance: String,
+    amount: i64,
+    confirm: String,
+}
+
+#[tauri::command]
+pub async fn ms_grant_house_scrip(
+    registry: tauri::State<'_, TunnelRegistry>,
+    tunnel_id: String,
+    request: HouseScripGrantRequest,
+) -> Result<Value, String> {
+    if !nonnegative_decimal(&request.character_id)
+        || request.character_id == "0"
+        || !nonnegative_decimal(&request.controller_id)
+        || request.controller_id == "0"
+        || !nonnegative_decimal(&request.expected_balance)
+        || !(1..=1_000_000).contains(&request.amount)
+        || request.confirm != "GRANT HOUSE SCRIP"
+    {
+        return Err(
+            "Invalid House Scrip grant; review the character, balance and confirmation.".into(),
+        );
+    }
+    let port = house_scrip_port(&registry, &tunnel_id)?;
+    let client = house_scrip_client()?;
+    post_json(
+        &client,
+        port,
+        "/api/admin/house-scrip/grant",
+        &serde_json::json!(request),
+    )
+    .await
+}
+
 #[tauri::command]
 pub async fn ms_set_specialization_level(
     app: tauri::AppHandle,

@@ -398,6 +398,17 @@ pub static SPECS: &[CommandSpec] = &[
         build: BuildKind::Passthrough,
     },
     CommandSpec {
+        id: "HouseScrip",
+        label: "House Script",
+        category: Category::Progression,
+        destructive: None,
+        needs_player: true,
+        allow_all_players: false,
+        describe: "Grant Landsraad House Scrip to one fully offline character. Review the wallet balance and explicitly confirm.",
+        fields: &[],
+        build: BuildKind::DedicatedWorkflow,
+    },
+    CommandSpec {
         id: "SpecializationLevelXp",
         label: "Specialization Level XP",
         category: Category::Progression,

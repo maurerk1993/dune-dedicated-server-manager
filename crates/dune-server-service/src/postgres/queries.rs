@@ -52,6 +52,8 @@ pub struct Player {
     pub pawn_id: i64,
     #[serde(rename = "controllerId")]
     pub controller_id: i64,
+    #[serde(rename = "characterId", skip_serializing_if = "Option::is_none")]
+    pub character_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -291,7 +293,7 @@ const LEVEL_COLUMN_CANDIDATES: &[&str] = &[
     "total_level",
 ];
 
-fn players_sql(level_expr: &str) -> String {
+fn players_sql(level_expr: &str, character_id_expr: &str) -> String {
     format!(
         r#"
 WITH matches AS (
@@ -307,7 +309,8 @@ WITH matches AS (
         a.partition_id,
         ps.account_id::int8 AS account_id,
         COALESCE(ps.player_pawn_id, 0)::int8 AS pawn_id,
-        COALESCE(ps.player_controller_id, 0)::int8 AS controller_id
+        COALESCE(ps.player_controller_id, 0)::int8 AS controller_id,
+        {character_id_expr} AS character_id
     FROM dune.player_state ps
     LEFT JOIN dune.accounts acct           ON acct.id = ps.account_id
     LEFT JOIN dune.encrypted_accounts enc  ON enc.id  = ps.account_id
@@ -317,7 +320,7 @@ WITH matches AS (
        OR lower(COALESCE(acct.funcom_id::text, '')) LIKE lower($1)
 )
 SELECT fls_id, character_name, online_status, last_seen, player_level, partition_id,
-       account_id, pawn_id, controller_id
+       account_id, pawn_id, controller_id, character_id
 FROM matches
 WHERE fls_id <> ''
 ORDER BY
@@ -374,12 +377,17 @@ pub async fn search_players(
     let pattern = format!("%{}%", query);
 
     let state = pg.client(namespace).await?;
-    let level_column = player_level_column(state.client()).await?;
+    let (level_column, has_character_id) = player_picker_columns(state.client()).await?;
     let level_expr = level_column
         .as_deref()
         .map(|column| format!("ps.\"{column}\"::int"))
         .unwrap_or_else(|| "NULL::int".to_string());
-    let sql = players_sql(&level_expr);
+    let character_id_expr = if has_character_id {
+        "ps.id::text"
+    } else {
+        "NULL::text"
+    };
+    let sql = players_sql(&level_expr, character_id_expr);
     let rows = state
         .client()
         .query(&sql, &[&pattern, &safe_limit])
@@ -398,6 +406,7 @@ pub async fn search_players(
             account_id: row.try_get::<_, i64>(6).unwrap_or_default(),
             pawn_id: row.try_get::<_, i64>(7).unwrap_or_default(),
             controller_id: row.try_get::<_, i64>(8).unwrap_or_default(),
+            character_id: row.try_get::<_, Option<String>>(9).ok().flatten(),
         });
     }
     Ok(out)
@@ -830,20 +839,26 @@ pub async fn resolve_chat_player(
     }))
 }
 
-async fn player_level_column(client: &tokio_postgres::Client) -> Result<Option<String>> {
+async fn player_picker_columns(client: &tokio_postgres::Client) -> Result<(Option<String>, bool)> {
+    let candidates = LEVEL_COLUMN_CANDIDATES
+        .iter()
+        .copied()
+        .chain(["id"])
+        .collect::<Vec<_>>();
     let rows = client
-        .query(PLAYER_STATE_COLUMN_SQL, &[&LEVEL_COLUMN_CANDIDATES])
+        .query(PLAYER_STATE_COLUMN_SQL, &[&candidates])
         .await
-        .context("checking player level column")?;
+        .context("checking player picker columns")?;
     let available = rows
         .into_iter()
         .filter_map(|row| row.try_get::<_, String>(0).ok())
         .collect::<std::collections::HashSet<_>>();
-    Ok(LEVEL_COLUMN_CANDIDATES
+    let level = LEVEL_COLUMN_CANDIDATES
         .iter()
         .copied()
         .find(|candidate| available.contains(*candidate))
-        .map(str::to_string))
+        .map(str::to_string);
+    Ok((level, available.contains("id")))
 }
 
 #[cfg(test)]

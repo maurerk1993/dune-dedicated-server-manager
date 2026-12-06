@@ -1,4 +1,5 @@
 pub mod conn;
+pub mod house_scrip;
 pub mod queries;
 
 pub use conn::{PgClient, PgConfig, PgCredentials, PgEndpoint};
