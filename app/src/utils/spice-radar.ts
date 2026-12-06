@@ -28,6 +28,19 @@ export function radarSector(pit: Pick<SpicePit, "x" | "y">) {
   return RADAR_ROWS[index(pit.y)] + (index(pit.x) + 1);
 }
 
+/** Report only what this reading confirms about the mapped pits. */
+export function radarActivitySummary(pits: ReadonlyArray<Pick<SpicePit, "state">>) {
+  if (!pits.length) return "No verified locations to display";
+  const active = pits.filter(pit => pit.state === "active").length;
+  const unknown = pits.filter(pit => pit.state === "unknown").length;
+  const count = `${pits.length} large ${pits.length === 1 ? "pit" : "pits"}`;
+  if (unknown) {
+    const confirmed = active ? `${active} confirmed active` : "No active pit confirmed";
+    return `${count} · ${confirmed} · ${unknown} unknown`;
+  }
+  return active ? `${count} · ${active} active` : `${count} · ${pits.length === 1 ? "Confirmed inactive" : "All confirmed inactive"}`;
+}
+
 /** Keep the database's integer exact and don't imply a harvest yield or a worm-threat percentage. */
 export function radarRemaining(pit: SpicePit, locale?: string) {
   const value = pit.remainingResourceUnits;

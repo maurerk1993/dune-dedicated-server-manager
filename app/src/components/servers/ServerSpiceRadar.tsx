@@ -3,7 +3,7 @@ import { getRemoteSpiceRadar } from "../../services/tauri";
 import type { RemoteServerRecord } from "../../types/server";
 import { remoteServerActionRequest } from "../../utils/remote-server";
 import {
-  acceptRadar, RADAR_POLL_MS, RADAR_ROWS, radarDeadline, radarRemaining, radarSector, singleFlightRadar,
+  acceptRadar, RADAR_POLL_MS, RADAR_ROWS, radarActivitySummary, radarDeadline, radarRemaining, radarSector, singleFlightRadar,
   type RadarReading, type SpicePit, type SpiceRadarSnapshot,
 } from "../../utils/spice-radar";
 import ActionButton from "../ui/ActionButton";
@@ -124,20 +124,16 @@ function RadarMap({ reading, note }: { reading: RadarReading | null; note: strin
   const [openPit, setOpenPit] = useState<string | null>(null);
   const snapshot = reading?.snapshot;
   const pits = snapshot?.pits ?? [];
-  const active = pits.filter(p => p.state === "active").length;
-  const unknown = pits.filter(p => p.state === "unknown").length;
   const pit = pits.find(p => p.id === openPit);
   const since = pit && reading?.firstSeen.get(pit.id);
   const remaining = pit && radarRemaining(pit);
-  const summary = pits.length
-    ? [`${pits.length} large ${pits.length === 1 ? "pit" : "pits"}`, active || !unknown ? `${active} active` : "", unknown ? `${unknown} unknown` : ""].filter(Boolean).join(" · ")
-    : "No verified locations to display";
   return (
     <>
       <div className="spice-radar-summary" role="status">
-        <strong>{summary}</strong>
+        <strong>{radarActivitySummary(pits)}</strong>
         <span>{[snapshot?.layoutLabel, snapshot && `Checked ${clock(Date.parse(snapshot.collectedAt))}`].filter(Boolean).join(" · ")}</span>
       </div>
+      {pits.length > 0 && note && <p className="spice-radar-caption" role="status">{note}</p>}
       <div className="spice-radar-map" role="group" aria-label="Deep Desert map, columns 1 to 9 west to east, rows I to A north to south"
         onPointerDown={event => { if (!(event.target as Element).closest(".spice-pin")) setOpenPit(null); }}
         onKeyDown={event => { if (event.key === "Escape") setOpenPit(null); }}>
@@ -161,6 +157,7 @@ function RadarMap({ reading, note }: { reading: RadarReading | null; note: strin
                 ...(pit.y < 0.5 ? { top: `calc(${pit.y * 100}% + 19px)` } : { bottom: `calc(${(1 - pit.y) * 100}% + 19px)` }) }}>
               <strong>{radarSector(pit)} · Large spice pit</strong>
               <span>{stateLabels[pit.state]}</span>
+              {pit.state === "unknown" && <span>No current reading confirms whether this pit is active or inactive.</span>}
               {since !== undefined && <span>First seen active at {clock(since)}</span>}
               {remaining && <span>Field units remaining: {remaining}</span>}
             </div>
@@ -170,7 +167,6 @@ function RadarMap({ reading, note }: { reading: RadarReading | null; note: strin
       <div className="spice-radar-legend">
         {(["active", "inactive", "unknown"] as const).map(state => <span key={state}><SpiceMark state={state} />{stateLabels[state]}</span>)}
       </div>
-      {pits.length > 0 && note && <p className="spice-radar-caption" role="status">{note}</p>}
     </>
   );
 }
