@@ -7,6 +7,10 @@ SET LOCAL lock_timeout = '1s';
 SET LOCAL idle_in_transaction_session_timeout = '5s';
 SET LOCAL enable_seqscan = off;
 SET LOCAL row_security = off;
+\if :{?need_off_atlas}
+\else
+\set need_off_atlas false
+\endif
 -- Refuse to read game rows if a patch changes the cheap lookup path.
 SELECT EXISTS (
     SELECT 1 FROM pg_catalog.pg_index i
@@ -69,9 +73,25 @@ WITH ledger AS MATERIALIZED (
       AND map = :'map' AND dimension_index = :'dim'::integer
       AND (field_id & 4398046511103::bigint) = ANY (:'xys'::bigint[])
     GROUP BY field_id & 4398046511103::bigint
+), off_atlas AS MATERIALIZED (
+    -- Same materialized ledger; no additional game-table scan. The stock
+    -- Medium capacity is 150,000 and Large capacity is 2,500,000. Being in
+    -- that narrow band is evidence of size, not game-side tier or liveness.
+    SELECT field_id & 4398046511103::bigint AS xy, field_id, spawn_time, value_remaining
+    FROM ledger
+    WHERE :'need_off_atlas'::boolean AND (SELECT complete FROM coverage)
+      AND map = :'map' AND dimension_index = :'dim'::integer
+      AND (field_id & 4398046511103::bigint) <> ALL (:'xys'::bigint[])
+      AND value_remaining > 150000 AND value_remaining <= 2500000
+    ORDER BY field_id
+    LIMIT 9
+), off_atlas_count AS MATERIALIZED (
+    SELECT count(*) AS entries FROM off_atlas
+), off_atlas_unique AS (
+    SELECT *, count(*) OVER (PARTITION BY xy) AS at_xy FROM off_atlas
 )
 SELECT line FROM (
-    SELECT 0 AS position, xy, 'occupied|' || xy || '|' || min_id || '|' || entries AS line
+    SELECT 0 AS position, xy AS sort_key, 'occupied|' || xy || '|' || min_id || '|' || entries AS line
     FROM occupied
     UNION ALL
     -- Only a single row at the horizontal key can identify its full ID.
@@ -80,10 +100,17 @@ SELECT line FROM (
     FROM occupied
     WHERE entries = 1 AND NOT (min_id = ANY (:'ids'::bigint[]))
     UNION ALL
-    SELECT 2, NULL::bigint, CASE WHEN complete THEN 'coverage-complete' ELSE 'coverage-over-budget' END
+    SELECT 2, field_id, 'off-atlas|' || field_id || '|' || spawn_time || '|' || value_remaining
+    FROM off_atlas_unique
+    WHERE at_xy = 1 AND (SELECT entries < 9 FROM off_atlas_count)
+    UNION ALL
+    SELECT 3, NULL::bigint, 'off-atlas-over-budget'
+    FROM off_atlas_count WHERE entries = 9
+    UNION ALL
+    SELECT 4, NULL::bigint, CASE WHEN complete THEN 'coverage-complete' ELSE 'coverage-over-budget' END
     FROM coverage
 ) reply
-ORDER BY position, xy;
+ORDER BY position, sort_key;
 \endif
 \echo radar-complete
 \endif

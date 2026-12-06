@@ -11,6 +11,12 @@ export type SpicePit = {
   remainingResourceUnits?: string | null;
 };
 
+export type OffAtlasCandidate = {
+  id: string;
+  sectors: string[]; // Alternatives for one reading, not distinct pits.
+  remainingResourceUnits: string;
+};
+
 export type SpiceRadarSnapshot = {
   collectedAt: string;
   layoutKey: string | null; // Identifies the cycle as well as the layout.
@@ -18,6 +24,7 @@ export type SpiceRadarSnapshot = {
   validUntil: string | null; // Rotation boundary, not the next refresh time.
   note: string | null;
   pits: SpicePit[];
+  offAtlasCandidates?: OffAtlasCandidate[];
 };
 
 export type RadarReading = { snapshot: SpiceRadarSnapshot; firstSeen: Map<string, number> };
@@ -41,11 +48,37 @@ export function radarActivitySummary(pits: ReadonlyArray<Pick<SpicePit, "state">
   return active ? `${count} · ${active} active` : `${count} · ${pits.length === 1 ? "Confirmed inactive" : "All confirmed inactive"}`;
 }
 
+function isFieldBalance(value: unknown): value is string {
+  return typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+}
+
 /** Keep the database's integer exact and don't imply a harvest yield or a worm-threat percentage. */
+export function formatFieldBalance(value: string, locale?: string) {
+  return BigInt(value).toLocaleString(locale);
+}
+
 export function radarRemaining(pit: SpicePit, locale?: string) {
-  const value = pit.remainingResourceUnits;
-  return pit.state === "active" && typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value)
-    ? BigInt(value).toLocaleString(locale) : null;
+  return pit.state === "active" && isFieldBalance(pit.remainingResourceUnits)
+    ? formatFieldBalance(pit.remainingResourceUnits, locale) : null;
+}
+
+// A malformed optional reading must not hide confirmed pits, become a second
+// pit at the same ID, or turn an ambiguous position into one definite sector.
+function normalizeCandidates(snapshot: SpiceRadarSnapshot): OffAtlasCandidate[] {
+  const raw = snapshot.offAtlasCandidates;
+  if (!snapshot.layoutKey || !snapshot.validUntil || !Array.isArray(raw)) return [];
+  const used = new Set(snapshot.pits.map(p => p.id));
+  const repeated = new Set<string>();
+  for (const row of raw) {
+    if (!row || typeof row.id !== "string") continue;
+    if (used.has(row.id)) repeated.add(row.id);
+    used.add(row.id);
+  }
+  return raw.filter(row =>
+    row && typeof row.id === "string" && row.id.trim() && !repeated.has(row.id) &&
+    isFieldBalance(row.remainingResourceUnits) && Array.isArray(row.sectors) && row.sectors.length > 0 &&
+    row.sectors.every(sector => typeof sector === "string" && /^[A-I][1-9]$/.test(sector))
+  ).map(row => ({ id: row.id, sectors: [...new Set(row.sectors)], remainingResourceUnits: row.remainingResourceUnits }));
 }
 
 export function radarDeadline(snapshot: SpiceRadarSnapshot) {
@@ -76,7 +109,7 @@ export function acceptRadar(previous: RadarReading | null, snapshot: SpiceRadarS
       ? previous?.firstSeen.get(pit.id) : undefined;
     firstSeen.set(pit.id, since ?? sampledAt);
   }
-  return { snapshot, firstSeen };
+  return { snapshot: { ...snapshot, offAtlasCandidates: normalizeCandidates(snapshot) }, firstSeen };
 }
 
 /** Coalesce manual, automatic and remount requests. Entries contain only pending work. */

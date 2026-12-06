@@ -104,6 +104,30 @@ backs off the snapshot check for 15 minutes after reaching the cap; exact
 lookups can still confirm activity. Errors and timeouts never prove
 inactivity.
 
+## Large-sized records outside the atlas
+
+For build `2196818-0-shipping`, the baked Small, Medium and Large capacities
+are 5,000, 150,000, and 2,500,000 field units respectively. These are saved
+resource units, not inventory yield or a field-type column. A heavily mined
+Large can fall below the Medium maximum. Do not apply these thresholds to
+other builds automatically.
+
+The same complete capped snapshot can surface saved records with more than
+150,000 and at most 2,500,000 units outside the atlas's horizontal keys in
+the selected Deep Desert instance. Exclude ambiguous heights; return at
+most eight possibilities, and suppress the candidates if a ninth qualifies.
+A record also needs independent evidence that its saved game-clock token is
+from the current rotation. Do not read more data or guess when the clock or
+snapshot is incomplete.
+
+The packed coordinates can wrap at the edges. Report every in-bounds sector
+consistent with the key, rather than using the signed decode as a unique
+position. Off-atlas results are **not confirmed in-game** and do not create
+map pins, alter the active count, or persist beyond the current reading.
+Verify a candidate in-game and corroborate its build, layout and position
+before using it to amend the bundled atlas. Do not ship live observations as
+atlas data without that verification.
+
 For a local regression of the actual SQL, run
 `python -B scripts/tests/spice_radar_ledger_postgres.py --compare-v0.11.0`.
 This optional fixture uses an already-cached PostgreSQL image on a local Docker

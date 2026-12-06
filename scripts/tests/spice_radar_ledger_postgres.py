@@ -57,7 +57,7 @@ def local_docker():
     return run
 
 
-def psql(docker, container, sql, *, ids=(), xys=(), need_coverage=True):
+def psql(docker, container, sql, *, ids=(), xys=(), need_coverage=True, need_off_atlas=False):
     def pgarray(ints):
         return "{" + ",".join(str(i) for i in ints) + "}"
 
@@ -68,6 +68,7 @@ def psql(docker, container, sql, *, ids=(), xys=(), need_coverage=True):
         "-v", f"xys={pgarray(xys)}",
         "-v", "need_clock=false",
         "-v", f"need_coverage={str(need_coverage).lower()}",
+        *([] if need_off_atlas is None else ("-v", f"need_off_atlas={str(need_off_atlas).lower()}")),
         "-v", f"map={MAP}",
         "-v", f"dim={DIMENSION}",
         sql=sql,
@@ -102,7 +103,7 @@ def explain_coverage(docker, container, sql):
       EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF)
       {sql}
       ROLLBACK;
-    """, xys=(KEY_XY, OTHER_XY)))[0]["Plan"]
+    """, xys=(KEY_XY, OTHER_XY), need_off_atlas=True))[0]["Plan"]
 
 
 def walk(plan):
@@ -111,7 +112,61 @@ def walk(plan):
         yield from walk(child)
 
 
+def exercise_off_atlas(docker, container, source):
+    xys = (KEY_XY, OTHER_XY)
+    known_id, known_elsewhere_height = key(11), key(12, OTHER_XY)
+    lowest = key(-4, 100)
+    peak = key(1, 101)
+    medium = key(2, 102)
+    too_large = key(3, 103)
+    ambiguous = (key(4, 104), key(5, 104))
+    other_map = key(6, 105)
+    other_dimension = key(7, 106)
+    reset(docker, container, [
+        *((fid, MAP, DIMENSION) for fid in
+          (known_id, known_elsewhere_height, lowest, peak, medium, too_large, *ambiguous)),
+        (other_map, "HaggaBasin", DIMENSION), (other_dimension, MAP, DIMENSION + 1),
+    ])
+    psql(docker, container, f"""
+      UPDATE dune.resourcefield_state
+      SET value_remaining = CASE field_id WHEN {lowest} THEN 150001
+                                          WHEN {medium} THEN 150000
+                                          WHEN {too_large} THEN 2500001 END
+      WHERE field_id IN ({lowest},{medium},{too_large});
+    """)
+    exact = f"{known_id}|6200|2500000"
+    occupancy = (f"occupied|{KEY_XY}|{known_id}|1", f"occupied|{OTHER_XY}|{known_elsewhere_height}|1",
+                 f"covered-field|{OTHER_XY}|{known_elsewhere_height}|6200|2500000")
+    complete = ("coverage-complete", "radar-complete")
+    expect(psql(docker, container, source, ids=(known_id,), xys=xys, need_off_atlas=True),
+           exact, *occupancy, f"off-atlas|{lowest}|6200|150001", f"off-atlas|{peak}|6200|2500000", *complete)
+    for disabled in (False, None):
+        expect(psql(docker, container, source, ids=(known_id,), xys=xys, need_off_atlas=disabled),
+               exact, *occupancy, *complete)
+    expect(psql(docker, container, source, ids=(known_id,), xys=xys, need_off_atlas=True, need_coverage=False),
+           exact, "radar-complete")
+
+    # Eight visible candidates are permitted. A ninth distinct qualifying
+    # record suppresses all off-atlas rows but leaves exact/coverage evidence.
+    extra = [key(15 + i, 110 + i) for i in range(9)]
+    all_off_atlas = [(fid, MAP, DIMENSION) for fid in extra]
+    reset(docker, container, [*all_off_atlas[:8], (known_id, MAP, DIMENSION)])
+    expect(psql(docker, container, source, ids=(known_id,), xys=xys, need_off_atlas=True),
+           exact, occupancy[0], *(f"off-atlas|{fid}|6200|2500000" for fid in extra[:8]), *complete)
+    reset(docker, container, [*all_off_atlas, (known_id, MAP, DIMENSION)])
+    expect(psql(docker, container, source, ids=(known_id,), xys=xys, need_off_atlas=True),
+           exact, occupancy[0], "off-atlas-over-budget", *complete)
+
+    # Even one otherwise valid early candidate is not safe to return if
+    # the global scan hit its 129th row, including another map's rows.
+    filler = [(key(201 + i, 200), "HaggaBasin", DIMENSION + 1) for i in range(127)]
+    reset(docker, container, [*filler, (lowest, MAP, DIMENSION), (known_id, MAP, DIMENSION)])
+    expect(psql(docker, container, source, ids=(known_id,), xys=xys, need_off_atlas=True),
+           exact, "coverage-over-budget", "radar-complete")
+
+
 def exercise(docker, container, source, baseline=None):
+    exercise_off_atlas(docker, container, source)
     xys = (KEY_XY, OTHER_XY)
     reset(docker, container)
     expect(psql(docker, container, source, xys=xys), "coverage-complete", "radar-complete")
@@ -216,6 +271,8 @@ def exercise(docker, container, source, baseline=None):
     print("PASS: real PostgreSQL; empty/128/129 rows, signed IDs, >32 heights, "
           "unique alternate heights, overlap, map/dimension isolation, wrong PK, "
           "no fallback state on overflow/conflict, exact evidence on overflow, and one 129-row PK scan.")
+    print("PASS: off-atlas option, quantity boundaries, known XY at any height, scope, ambiguity, "
+          "eight/nine result cap, and no candidates on incomplete coverage.")
 
 
 def main():

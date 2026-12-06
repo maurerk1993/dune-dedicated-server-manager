@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptRadar, radarActivitySummary, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
+import { acceptRadar, formatFieldBalance, radarActivitySummary, radarDeadline, radarFresh, radarRemaining, radarSector, singleFlightRadar, RADAR_MAX_AGE_MS } from "../src/utils/spice-radar.ts";
 
 const now = Date.UTC(2030, 0, 1);
 const iso = n => new Date(n).toISOString();
@@ -26,6 +26,30 @@ test("field units stay exact and are shown only for a confirmed active field", (
   for (const state of ["inactive", "unknown"]) {
     assert.equal(radarRemaining({...pit, state, remainingResourceUnits:"1000"}), null);
   }
+});
+
+test("off-atlas balances stay separate from pits, first-seen times, and active counts", () => {
+  const candidate = { id: "example-field", sectors: ["H2", "G1", "H2"], remainingResourceUnits: "9007199254740993" };
+  const reading = acceptRadar(null, snapshot({ pits: [{ ...pit, state: "unknown" }], offAtlasCandidates: [candidate] }), now);
+  assert.deepEqual(reading.snapshot.offAtlasCandidates, [{ ...candidate, sectors: ["H2", "G1"] }]);
+  assert.equal(formatFieldBalance(reading.snapshot.offAtlasCandidates[0].remainingResourceUnits, "en-US"), "9,007,199,254,740,993");
+  assert.equal(reading.firstSeen.size, 0);
+  assert.equal(radarActivitySummary(reading.snapshot.pits), "1 large pit · No active pit confirmed · 1 unknown");
+});
+
+test("missing or unusable optional candidates never invalidate a confirmed reading", () => {
+  const candidate = { id: "example-field", sectors: ["D2"], remainingResourceUnits: "100000" };
+  const read = raw => acceptRadar(null, snapshot({ offAtlasCandidates: raw }), now);
+  for (const raw of [undefined, null, {}, [], [null, {}], [candidate, candidate], [{ ...candidate, id: pit.id }],
+    [{ ...candidate, remainingResourceUnits: "9223372036854775808" }], [{ ...candidate, remainingResourceUnits: 100 }],
+    [{ ...candidate, sectors: "D2" }], [{ ...candidate, sectors: ["D2", "X9"] }], [{ ...candidate, sectors: [] }]]) {
+    const reading = read(raw);
+    assert.deepEqual(reading.snapshot.offAtlasCandidates, []);
+    assert.equal(reading.snapshot.pits[0].state, "active");
+  }
+  assert.deepEqual(read([{}, candidate]).snapshot.offAtlasCandidates, [candidate]);
+  const unscoped = snapshot({ layoutKey: null, validUntil: null, pits: [], offAtlasCandidates: [candidate] });
+  assert.deepEqual(acceptRadar(null, unscoped, now).snapshot.offAtlasCandidates, []);
 });
 
 test("grid orientation and edge coordinates match the Deep Desert sectors", () => {

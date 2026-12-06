@@ -20,6 +20,19 @@
 }
 .spice-radar-summary { margin: 18px 0 6px; }
 .spice-radar-summary strong, .spice-tooltip strong { color: var(--color-text-primary); font-weight: 500; }
+.spice-radar-candidates {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--color-border-strong);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.spice-radar-candidates h3 { margin: 0; color: var(--color-text-primary); font-size: 13px; font-weight: 500; }
+.spice-radar-candidates p, .spice-radar-candidates ul { margin: 4px 0 0; }
+.spice-radar-candidates ul { padding-inline-start: 18px; }
+.spice-radar-candidates li strong { margin-inline-end: 10px; font-weight: 500; color: var(--color-text-primary); }
+.spice-radar-candidates li span { display: inline-block; font-variant-numeric: tabular-nums; }
 .spice-radar-map { display: grid; grid-template: 24px auto / 22px minmax(0, 1fr); }
 .spice-rows, .spice-columns {
   display: grid;
