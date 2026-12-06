@@ -3,7 +3,7 @@ import { Box, Button, Flex, Popover, Text, TextField } from "@radix-ui/themes";
 
 export type ComboboxProps<T> = {
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, option?: T) => void;
   loadOptions: (query: string) => Promise<T[]>;
   getOptionValue: (option: T) => string;
   renderOption: (option: T) => ReactNode;
@@ -98,7 +98,7 @@ export default function Combobox<T>({
 
   const pick = useCallback(
     (option: T) => {
-      onChange(getOptionValue(option));
+      onChange(getOptionValue(option), option);
       setOpen(false);
     },
     [getOptionValue, onChange],

@@ -14,6 +14,7 @@ use crate::store::Store;
 use crate::tasks::TaskEnv;
 
 pub mod api_admin;
+mod api_house_scrip;
 pub mod api_runs;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -110,6 +111,14 @@ pub fn router(state: AppState) -> Router {
             "/api/admin/specialization/level",
             axum::routing::post(api_admin::set_specialization_level),
         )
+        .route(
+            "/api/admin/house-scrip",
+            axum::routing::get(api_house_scrip::preview),
+        )
+        .route(
+            "/api/admin/house-scrip/grant",
+            axum::routing::post(api_house_scrip::grant),
+        )
         .route("/api/admin/cluster", axum::routing::get(api_admin::cluster))
         .route("/api/admin/history", axum::routing::get(api_admin::history))
         .route(
@@ -150,10 +159,13 @@ pub async fn serve(cfg: &ServiceConfig, state: AppState, cancel: CancellationTok
         tracing::info!("http server shutdown signal received");
     };
 
-    axum::serve(listener, app.into_make_service())
-        .with_graceful_shutdown(shutdown)
-        .await
-        .context("axum::serve")?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
+    .context("axum::serve")?;
     Ok(())
 }
 

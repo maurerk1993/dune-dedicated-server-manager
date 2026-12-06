@@ -5,6 +5,9 @@ import type {
   CommandSpec,
   HealthDto,
   HistoryDto,
+  HouseScripGrantDto,
+  HouseScripPreviewDto,
+  HouseScripReceiptDto,
   ItemCatalogCheckDto,
   ItemCatalogExportDto,
   ItemCatalogStatusDto,
@@ -94,6 +97,10 @@ export const managementApi = {
     invoke<PlayerLocationDto>("ms_player_location", { tunnelId, flsId }),
   specialization: (tunnelId: string, flsId: string) =>
     invoke<PlayerSpecializationDto>("ms_specialization", { tunnelId, flsId }),
+  houseScrip: (tunnelId: string, characterId: string) =>
+    invoke<HouseScripPreviewDto>("ms_house_scrip", { tunnelId, characterId }),
+  grantHouseScrip: (tunnelId: string, request: HouseScripGrantDto) =>
+    invoke<HouseScripReceiptDto>("ms_grant_house_scrip", { tunnelId, request }),
   setSpecializationLevel: (
     tunnelId: string,
     flsId: string,

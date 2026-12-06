@@ -271,6 +271,34 @@ export type PlayerDto = {
   accountId: number;
   pawnId: number;
   controllerId: number;
+  /** Exact DB character key, not an account ID or an IEEE-754 number. */
+  characterId?: string;
+};
+
+export type HouseScripPreviewDto = {
+  characterId: string;
+  controllerId: string | null;
+  playerName: string;
+  balance: string | null;
+  eligible: boolean;
+  reason: string | null;
+};
+
+export type HouseScripGrantDto = {
+  characterId: string;
+  controllerId: string;
+  expectedBalance: string;
+  amount: number;
+  confirm: string;
+};
+
+export type HouseScripReceiptDto = {
+  characterId: string;
+  controllerId: string;
+  playerName: string;
+  previousBalance: string;
+  balance: string;
+  amount: number;
 };
 
 export type AdminPlayerTargetDto = {

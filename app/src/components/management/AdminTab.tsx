@@ -32,6 +32,7 @@ import type {
 import { formatTime } from "../../utils/formatting";
 import { findExactItem, isReferenceOnly } from "../../utils/item-picker";
 import Combobox from "./Combobox";
+import HouseScripPanel from "./HouseScripPanel";
 import ItemCombobox from "./ItemCombobox";
 
 export type AdminTabPrefill = {
@@ -273,7 +274,7 @@ export default function AdminTab({ tunnelId, prefill, onPrefillConsumed }: Admin
   const grouped = useMemo(() => groupByCategory(commands), [commands]);
 
   const doPublish = useCallback(async () => {
-    if (!selected) return;
+    if (!selected || selected.id === "HouseScrip") return;
     setBusy(true);
     setError(null);
     setResult(null);
@@ -376,7 +377,9 @@ export default function AdminTab({ tunnelId, prefill, onPrefillConsumed }: Admin
             <Text size="1" color="gray">
               {selected.describe}
             </Text>
-            {selected.id === "SpecializationLevelXp" ? (
+            {selected.id === "HouseScrip" ? (
+              <HouseScripPanel key={tunnelId} tunnelId={tunnelId} onHistoryRefresh={refreshHistory} />
+            ) : selected.id === "SpecializationLevelXp" ? (
               <SpecializationLevelPanel tunnelId={tunnelId} onHistoryRefresh={refreshHistory} />
             ) : (
               <>

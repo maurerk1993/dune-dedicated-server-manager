@@ -5,7 +5,7 @@ use thiserror::Error;
 pub mod build;
 pub mod specs;
 
-pub use build::{build, validate_and_build, BuildKind};
+pub use build::{validate_and_build, BuildKind};
 pub use specs::SPECS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -73,6 +73,8 @@ pub struct CommandSpec {
 pub enum ValidationError {
     #[error("unknown command: {0}")]
     UnknownCommand(String),
+    #[error("This action requires its dedicated Admin form.")]
+    DedicatedWorkflow,
     #[error("missing required field: {0}")]
     MissingField(String),
     #[error("field {0} must be {1}")]

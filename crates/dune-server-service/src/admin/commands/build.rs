@@ -8,6 +8,8 @@ pub enum BuildKind {
     Passthrough,
     /// `ServiceBroadcast` has a custom shape (Generic vs ServerShutdown).
     ServiceBroadcast,
+    /// Listed for the desktop only; never emits a RabbitMQ command.
+    DedicatedWorkflow,
 }
 
 /// Validate raw form input against a command spec and build the inner JSON
@@ -19,6 +21,9 @@ pub fn validate_and_build(
 ) -> Result<Value, ValidationError> {
     let spec = find_command(command_id)
         .ok_or_else(|| ValidationError::UnknownCommand(command_id.to_string()))?;
+    if matches!(spec.build, BuildKind::DedicatedWorkflow) {
+        return Err(ValidationError::DedicatedWorkflow);
+    }
 
     let mut normalized = Map::new();
     for field in spec.fields {
@@ -67,10 +72,10 @@ pub fn validate_and_build(
         // build_service_broadcast.
     }
 
-    Ok(build(spec, &normalized))
+    build(spec, &normalized)
 }
 
-pub fn build(spec: &CommandSpec, normalized: &Map<String, Value>) -> Value {
+fn build(spec: &CommandSpec, normalized: &Map<String, Value>) -> Result<Value, ValidationError> {
     match spec.build {
         BuildKind::Passthrough => {
             let mut obj = Map::new();
@@ -89,9 +94,10 @@ pub fn build(spec: &CommandSpec, normalized: &Map<String, Value>) -> Value {
             if spec.id == "AwardXP" && !obj.contains_key("Category") {
                 obj.insert("Category".to_string(), Value::String("Combat".to_string()));
             }
-            Value::Object(obj)
+            Ok(Value::Object(obj))
         }
-        BuildKind::ServiceBroadcast => build_service_broadcast(normalized),
+        BuildKind::ServiceBroadcast => Ok(build_service_broadcast(normalized)),
+        BuildKind::DedicatedWorkflow => Err(ValidationError::DedicatedWorkflow),
     }
 }
 
