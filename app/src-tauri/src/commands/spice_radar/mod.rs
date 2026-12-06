@@ -19,6 +19,8 @@ const LAYOUT: &str = include_str!("layout.sh");
 const FIELDS: &str = include_str!("fields.sh");
 const SQL: &str = include_str!("fields.sql");
 const MAX_PITS: usize = 32;
+// The SQL reads at most this many visible ledger rows plus one sentinel.
+const COVERAGE_ROW_LIMIT: usize = 128;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,7 +263,7 @@ fn observations(
             let count = cols.next()?.parse::<usize>().ok()?;
             if cols.next().is_some()
                 || min_id & XY_MASK != xy
-                || !(1..=32).contains(&count)
+                || !(1..=COVERAGE_ROW_LIMIT).contains(&count)
                 || !layout.pits.iter().any(|s| {
                     s.candidate_field_id
                         .as_ref()
@@ -314,20 +316,23 @@ fn observations(
     }
     // Contradiction within what should be a single snapshot means unknown,
     // not a vacant location. Do not infer absence from truncated streams.
-    if covered
-        && layout
-            .pits
-            .iter()
-            .filter_map(|s| s.candidate_field_id.as_ref())
-            .any(|s| {
-                let id = s.parse::<i64>().expect("validated atlas");
-                found.contains_key(s)
-                    && !occupied
-                        .get(&(id & XY_MASK))
-                        .is_some_and(|(min, count)| *min == id || (*min < id && *count > 1))
-            })
-    {
-        return None;
+    if covered {
+        if occupied.values().map(|(_, count)| count).sum::<usize>() > COVERAGE_ROW_LIMIT
+            || layout
+                .pits
+                .iter()
+                .filter_map(|s| s.candidate_field_id.as_ref())
+                .any(|s| {
+                    let id = s.parse::<i64>().expect("validated atlas");
+                    match occupied.get(&(id & XY_MASK)) {
+                        Some((min, _)) if *min == id => !found.contains_key(s),
+                        Some((min, count)) if *min < id && *count > 1 => false,
+                        _ => found.contains_key(s),
+                    }
+                })
+        {
+            return None;
+        }
     }
     Some(FieldBatch {
         fields: found,
@@ -405,7 +410,9 @@ fn site_reading(p: Option<&Previous>, s: &Site) -> (State, Option<String>) {
         let n = id.parse::<i64>().expect("validated atlas");
         return match p.occupancy.as_ref().map(|o| o.get(&(n & XY_MASK))) {
             Some(None) => (State::Inactive, None), // all heights proven empty
-            Some(Some((only, 1))) if *only == n && reading.0 == State::Active => reading,
+            // A complete ledger can also confirm that the sole matching row
+            // is depleted. The parser requires that exact row to be present.
+            Some(Some((only, 1))) if *only == n => reading,
             // Without full coverage, an actual independently calibrated
             // positive still counts; a missing candidate never proves absence.
             None if reading.0 == State::Active => reading,
@@ -573,18 +580,24 @@ pub async fn remote_spice_radar(
             remaining_resource_units,
         });
     }
-    if readings.is_some()
-        && l.pits
+    if let Some(reading) = readings.as_ref() {
+        if l.pits
             .iter()
             .zip(&snapshot.pits)
             .any(|(s, p)| s.field_id.is_none() && p.state == State::Unknown)
-    {
-        snapshot.note=Some("Some sites could not be confirmed within the safe read limit. Unknown sites are not necessarily inactive.".into());
-    } else if readings.is_some() && snapshot.pits.iter().any(|p| p.state == State::Unknown) {
-        snapshot.note = Some(
-            "Waiting for a current-cycle field change before marking an unconfirmed pit active."
-                .into(),
-        );
+        {
+            let note = if reading.coverage_retry.is_some() {
+                "The resource ledger is over the safe read limit. Unconfirmed pits stay unknown."
+            } else {
+                "Some pits could not be matched to a confirmed current field. Their status is unknown."
+            };
+            snapshot.note = Some(note.into());
+        } else if snapshot.pits.iter().any(|p| p.state == State::Unknown) {
+            snapshot.note = Some(
+                "Waiting for a current-cycle field change before marking an unconfirmed pit active."
+                    .into(),
+            );
+        }
     }
     *PREVIOUS.lock().map_err(|_| "Radar state is unavailable.")? = readings;
     snapshot.collected_at = iso(Utc::now());
@@ -780,9 +793,13 @@ mod tests {
         );
         s.occupancy.as_mut().unwrap().insert(1, (1, 2));
         assert_eq!(site_reading(Some(&s), &site), (State::Unknown, None));
+        s.fields.get_mut("1").unwrap().remaining = 0;
+        assert_eq!(site_reading(Some(&s), &site), (State::Unknown, None));
+        s.occupancy.as_mut().unwrap().insert(1, (1, 1));
+        assert_eq!(site_reading(Some(&s), &site), (State::Inactive, None));
     }
     #[test]
-    fn altitude_coverage_requires_complete_marker_and_unambiguous_snapshot() {
+    fn ledger_coverage_requires_complete_marker_and_unambiguous_snapshot() {
         let mut l = sample();
         let candidate = l.pits[0].field_id.take().unwrap();
         l.pits[0].candidate_field_id = Some(candidate.clone());
@@ -801,6 +818,8 @@ mod tests {
             .is_empty());
         let marker = format!("occupied|{xy}|{n}|1");
         assert!(read(&format!("{marker}\nradar-complete")).is_none());
+        assert!(read(&format!("{marker}\ncoverage-over-budget\nradar-complete")).is_none());
+        assert!(read(&format!("{marker}\ncoverage-complete\nradar-complete")).is_none());
         assert!(read(&format!(
             "{candidate}|1|200\ncoverage-complete\nradar-complete"
         ))
@@ -818,9 +837,20 @@ mod tests {
             n + 1
         ))
         .is_none());
+        let n2 = (n & XY_MASK) | (1_i64 << 42);
+        assert_ne!(n2, n);
+        assert!(read(&format!(
+            "occupied|{xy}|{n2}|{COVERAGE_ROW_LIMIT}\ncoverage-complete\nradar-complete"
+        ))
+        .is_some());
+        assert!(read(&format!(
+            "occupied|{xy}|{n2}|{}\ncoverage-complete\nradar-complete",
+            COVERAGE_ROW_LIMIT + 1
+        ))
+        .is_none());
     }
     #[test]
-    fn signed_height_band_roundtrips_even_at_bigint_extremes() {
+    fn xy_matching_preserves_the_low_bits_at_signed_bigint_extremes() {
         for n in [
             i64::MIN,
             i64::MIN + 1,
@@ -833,11 +863,6 @@ mod tests {
         ] {
             let b = n >> 42;
             assert_eq!((b << 42) | (n & XY_MASK), n);
-            if b < 2097151 {
-                assert!(((b + 1) << 42) > n);
-            } else {
-                assert_eq!(b, 2097151);
-            }
         }
     }
     /// Intentionally excluded from every default validation path. Makes just
@@ -863,22 +888,29 @@ mod tests {
             result.layout_label.as_deref().unwrap_or("Unavailable"),
             result.note.as_deref().unwrap_or("")
         );
-        let mut active = HashSet::new();
+        let mut states = HashMap::new();
         for pit in &result.pits {
             let row = char::from(b'I' - (pit.y * 9.0).floor() as u8);
             let col = (pit.x * 9.0).floor() as u8 + 1;
             let cell = format!("{row}{col}");
             println!("{}: {:?}", cell, pit.state);
-            if pit.state == State::Active {
-                active.insert(cell);
-            }
+            states.insert(cell, pit.state);
         }
         assert!(!result.pits.is_empty(), "No verified layout returned");
         if let Ok(expected) = std::env::var("DUNE_RADAR_EXPECT_ACTIVE") {
             assert!(
-                active.contains(&expected),
+                states.get(&expected) == Some(&State::Active),
                 "Expected active sector was not confirmed"
             );
+        }
+        if let Ok(expected) = std::env::var("DUNE_RADAR_EXPECT_INACTIVE") {
+            for sector in expected.split(',') {
+                assert_eq!(
+                    states.get(sector),
+                    Some(&State::Inactive),
+                    "Expected inactive sector {sector} was not confirmed"
+                );
+            }
         }
     }
     #[test]
@@ -895,15 +927,18 @@ mod tests {
             "WHERE field_id = ANY",
             "map = :'map' AND dimension_index = :'dim'::integer",
             "FIELD_MAP='DeepDesert'",
-            "WHERE n <= 32",
-            "count(*) * cardinality(:'xys'::bigint[]) <= 256",
-            "WHEN b < 2097151",
-            "field_id = ANY (:'expanded_ids'::bigint[])",
+            "MATERIALIZED",
+            "ORDER BY field_id, map, dimension_index",
             "coverage-over-budget",
             "FIELD_IDS='{9007199254740993,9007199254740994}'",
         ] {
             assert!(cmd.contains(guard), "{guard}");
         }
+        assert!(cmd.contains(&format!("LIMIT {}", COVERAGE_ROW_LIMIT + 1)));
+        assert!(cmd.contains(&format!(
+            "count(*) < {} AS complete",
+            COVERAGE_ROW_LIMIT + 1
+        )));
     }
     #[test]
     fn shell_arguments_must_be_validated_atoms() {

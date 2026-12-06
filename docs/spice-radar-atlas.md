@@ -70,6 +70,61 @@ proof of inactivity. A complete bounded check that rules out a field at that
 XY at every height can separately establish inactivity.
 Unreviewed builds and layouts must remain unsupported.
 
+## How the radar verifies inactivity
+
+Exact field IDs still use direct primary-key lookups. For sites with only a
+candidate height, the radar also attempts a bounded snapshot of
+`dune.resourcefield_state`. It walks the existing composite primary key in
+order, reading at most 129 visible rows: 128 within budget and one sentinel.
+The limit and ordering apply **before** any map, dimension, or horizontal
+position filtering, so a row for another map cannot hide a row beyond the cap.
+This can read the entire resource ledger when it is small; it does not
+complete an unbounded read on a larger server.
+
+The snapshot and exact lookups share one `REPEATABLE READ`, read-only
+transaction, with the existing 5-second statement and 1-second lock timeouts.
+The snapshot checks only field IDs and map/dimension keys, and returns only
+occupancy for the candidate positions in the selected Deep Desert instance,
+not a copy of the ledger. A complete snapshot (including an empty one) can
+establish inactivity if there is no match across heights. A conflicting
+match is unknown, not evidence of absence or a confirmed blow.
+
+If the sentinel is reached, the snapshot supplies no evidence of absence.
+Candidate-only sites without positive evidence stay unknown. The radar
+backs off the snapshot check for 15 minutes after reaching the cap; exact
+lookups can still confirm activity. Errors and timeouts never prove
+inactivity.
+
+For a local regression of the actual SQL, run
+`python -B scripts/tests/spice_radar_ledger_postgres.py --compare-v0.11.0`.
+This optional fixture uses an already-cached PostgreSQL image on a local Docker
+engine with networking disabled. It never connects to the VM.
+
+## Confirming an existing candidate ID
+
+Do this as a manual, read-only check when a large blow is naturally active.
+Start with the healthy battlegroup, exact game build, selected startup layout,
+and ready Deep Desert instance. Do not force a blow or change game settings.
+
+- Look up only the small set of current-layout candidate keys, using
+  `dune.resourcefield_state`'s existing `(field_id, map, dimension_index)`
+  index. Review with plain `EXPLAIN` first; use the audited read-only transaction
+  and the existing 5-second statement and 1-second lock limits. Do not use
+  an unrestricted height/coordinate scan, logs from other maps, or player data.
+- A hit is evidence only if it matches the reviewed **large** site in the
+  current build and cycle. Corroborate the tier and exact position with an
+  independent observation or authorized source; a similar-looking decimal key
+  or a large resource balance alone is not ground truth. A miss does not
+  validate the candidate, and an archived candidate from another build does
+  not count as an exact observation.
+- After review, set `verifiedFieldId` to the complete decimal string. If the
+  observed height differs from the provisional one, also set
+  `verifiedHeightCm`; keep the independently sourced horizontal coordinates
+  as they were. Mark a repeated site in another layout only when the exact
+  build, unwrapped location and large spawner are independently corroborated.
+  Rebuild the atlas and verify the exact-key inactive path with a local
+  fixture. Do not publish live activity, server identifiers, or raw logs.
+
 ## Adding a layout
 
 1. Obtain a complete, authorized, offline set of **enabled large spawners** for

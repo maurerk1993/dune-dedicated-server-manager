@@ -65,9 +65,28 @@ class SpiceAtlasTests(unittest.TestCase):
         data = example()
         row = data["layouts"][0]
         row["sectorBoundsCm"] = [0, 0, 1 << 22, 90]
-        row["largeSites"][1] = {"positionCm": [1 << 21, 0, 0], "sector": "I5"}
+        # XY alias still ambiguous even when the two sites carry different Z.
+        row["largeSites"][1] = {"positionCm": [1 << 21, 0, -1], "sector": "I5"}
         with self.assertRaisesRegex(ValueError, "aliased"):
             atlas.compile_atlas(data)
+
+    def test_can_verify_a_surveyed_site_at_an_independently_observed_height(self):
+        source = json.loads(atlas.SOURCE.read_text("utf-8"))
+        row = copy.deepcopy(next(row for row in source["layouts"] if row["layout"] == 0))
+        source["layouts"] = [row]
+        original = atlas.compile_atlas(source)["layouts"][0]["pits"][0]
+        site = row["largeSites"][0]
+        x, y, _ = atlas.survey_position(site, row["sectorBoundsCm"], row["surveyTieBreakCm"])
+        observed = atlas.field_id(x, y, -3127)
+        site.update(verifiedHeightCm=-3127, verifiedFieldId=observed)
+        updated = atlas.compile_atlas(source)["layouts"][0]["pits"][0]
+        self.assertEqual(updated, {"fieldId": observed, "x": original["x"], "y": original["y"]})
+        for height, field_id in [(-3127, None), (True, observed), (1 << 21, observed),
+                                 (-3127, atlas.field_id(x + 1, y, -3127)),
+                                 (-3127, atlas.field_id(x, y, -3128))]:
+            with self.subTest(height=height, field_id=field_id), self.assertRaises(ValueError):
+                site.update(verifiedHeightCm=height, verifiedFieldId=field_id)
+                atlas.compile_atlas(source)
 
     def test_reviewed_subcells_use_exact_rational_grid_and_bounded_tiebreak(self):
         bounds = [-1270000, -1270000, 1168400, 1168400]
