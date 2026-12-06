@@ -138,7 +138,10 @@ Deep Desert partition and dimension, validates the clock and observation
 window, and samples only the tail of that running partition's existing log.
 Only the validated time is returned to the desktop. No raw log, player data,
 database change, extra polling service, or logging override is required.
-Missing evidence is not a claim that no storm occurred.
+Funcom's log formatter can put multiple bracketed numeric tags after the UTC
+timestamp. Accept those tags without relaxing the exact start event, map, or
+instance checks. The UI distinguishes an unavailable storm log from a
+successful sample without a verified start. Neither means no storm occurred.
 
 The packaged Deep Desert sandbox settings for build `2196818-0-shipping`
 sample a 55–65 minute delay, with a Coriolis blackout guard. This interval is

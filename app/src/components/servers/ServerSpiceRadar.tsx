@@ -102,7 +102,7 @@ function RadarSession({ target, request }: { target: string; request: ReturnType
         </div>
         <ActionButton busy={busy} pendingLabel="Checking radar" onClick={() => refresh.current()}>Refresh radar</ActionButton>
       </div>
-      <RadarStormTimer start={reading?.lastStormMs ?? null} scoped={Boolean(reading?.snapshot.layoutKey)} />
+      <RadarStormTimer start={reading?.lastStormMs ?? null} sampled={reading?.snapshot.stormLogStatus === "sampled"} />
       <RadarMap key={reading?.snapshot.layoutKey ?? ""} reading={reading} note={message} />
     </section>
   );

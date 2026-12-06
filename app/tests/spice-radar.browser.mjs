@@ -34,12 +34,19 @@ try {
   const setMode = mode => page.evaluate(mode=>{window.mode=mode;},mode);
   const refresh = () => page.getByRole("button",{name:"Refresh radar"}).click();
   await setMode("no-storm"); await refresh();
-  await storm.getByText("No start seen in the recent log").waitFor();
+  await storm.getByText("No start found in the sampled log").waitFor();
   assert.equal(await stormClock.count(),0,"null from the collector clears the previous observation");
+  for (const mode of ["no-log", "legacy"]) {
+    await setMode(mode); await refresh();
+    await storm.getByText("Storm log unavailable").waitFor();
+    assert.equal(await stormClock.count(),0,"unsampled logs cannot present a timestamp");
+    await active.waitFor();
+  }
   await setMode("offline"); await refresh();
   await page.getByText(/could not confirm a current reading/).waitFor();
   assert.equal(await page.locator(".spice-pin").count(),0);
   assert.equal(await stormClock.count(),0,"no elapsed time on a failed read");
+  await storm.getByText("Storm log unavailable").waitFor();
   await setMode("rotate"); await refresh();
   const unknown=page.getByRole("button",{name:"I9, large spice pit, Status unknown"});
   await unknown.waitFor();
@@ -64,12 +71,14 @@ try {
   const grid=await page.locator(".spice-field").boundingBox();
   assert.ok(tooltip.x>=grid.x-1 && tooltip.x+tooltip.width<=grid.x+grid.width+1);
   await setMode("malformed"); await refresh(); await active.waitFor();
+  await storm.getByText("Storm log unavailable").waitFor();
   assert.equal(await candidates.count(),0,"bad optional data hides the candidate list only");
   await setMode("expire"); await refresh(); await candidates.waitFor(); await page.clock.fastForward(3100);
   await page.getByText(/Last reading expired/).waitFor();
   assert.equal(await active.count(),0);
   assert.equal(await candidates.count(),0,"expiry clears candidates as well as confirmed markers");
   assert.equal(await stormClock.count(),0,"expiry clears the timer too");
+  await storm.getByText("Storm log unavailable").waitFor();
   const hide = flag => page.evaluate(flag => {
     Object.defineProperty(document,"hidden",{configurable:true,value:flag});
     document.dispatchEvent(new Event("visibilitychange"));

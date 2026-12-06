@@ -5,7 +5,7 @@ const localClock = new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 });
 
-export default function RadarStormTimer({ start, scoped }: { start: number | null; scoped: boolean }) {
+export default function RadarStormTimer({ start, sampled }: { start: number | null; sampled: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     // RadarSession clears the reading when hidden and unmounts off-tab.
@@ -24,7 +24,7 @@ export default function RadarStormTimer({ start, scoped }: { start: number | nul
           <strong role="timer" aria-live="off">{elapsed} ago</strong>
           <time dateTime={new Date(start).toISOString()}>{localClock.format(start)} local</time>
         </>
-      ) : <span>{scoped ? "No start seen in the recent log" : "Start time unavailable"}</span>}
+      ) : <span>{sampled && start === null ? "No start found in the sampled log" : "Storm log unavailable"}</span>}
     </div>
   );
 }

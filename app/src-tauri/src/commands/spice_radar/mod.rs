@@ -119,10 +119,13 @@ fn parse_cycle(text: &str, now: DateTime<Utc>) -> Option<Cycle> {
     // startup records. All four context tokens are validated before reuse.
     let mut kv = HashMap::new();
     for line in text.lines() {
-        let (k, v) = line.split_once(' ')?;
+        let (k, v) = line
+            .split_once(' ')
+            .map_or((line, None), |(k, v)| (k, Some(v)));
         if storm::is_weather_key(k) {
             continue;
         }
+        let v = v?;
         if kv.insert(k, v).is_some_and(|old| old != v) {
             return None;
         }
@@ -217,6 +220,7 @@ pub struct RadarSnapshot {
     layout_label: Option<String>,
     valid_until: Option<String>,
     last_storm_started_at: Option<String>,
+    storm_log_status: storm::StormLogStatus,
     note: Option<String>,
     pits: Vec<Pit>,
     off_atlas_candidates: Vec<OffAtlasCandidate>,
@@ -224,13 +228,17 @@ pub struct RadarSnapshot {
 fn iso(d: DateTime<Utc>) -> String {
     d.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
+fn iso_ms(d: DateTime<Utc>) -> String {
+    d.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
 fn unavailable(note: &str) -> RadarSnapshot {
     RadarSnapshot {
-        collected_at: iso(Utc::now()),
+        collected_at: iso_ms(Utc::now()),
         layout_key: None,
         layout_label: None,
         valid_until: None,
         last_storm_started_at: None,
+        storm_log_status: storm::StormLogStatus::Unavailable,
         note: Some(note.to_owned()),
         pits: vec![],
         off_atlas_candidates: vec![],
@@ -686,12 +694,15 @@ pub async fn remote_spice_radar(
         .layouts
         .iter()
         .find(|l| l.build == c.build && l.layout == c.layout);
+    let (storm_log_status, last_storm_started_at) =
+        storm::read(&info, &c, key.finish(), checked_at);
     let mut snapshot = RadarSnapshot {
-        collected_at: iso(checked_at),
+        collected_at: iso_ms(checked_at),
         valid_until: Some(iso(c.end)),
         layout_key: Some(format!("{:016x}", key.finish())),
         layout_label: Some(format!("Layout {:02}", c.layout)),
-        last_storm_started_at: storm::last_confirmed(&info, &c, key.finish(), checked_at),
+        last_storm_started_at,
+        storm_log_status,
         note: None,
         pits: Vec::new(),
         off_atlas_candidates: Vec::new(),
@@ -747,6 +758,7 @@ pub async fn remote_spice_radar(
                     // The fields probe saw the previously checked instance go
                     // away. Do not display storm evidence from the old scope.
                     snapshot.last_storm_started_at = None;
+                    snapshot.storm_log_status = storm::StormLogStatus::Unavailable;
                 }
                 snapshot.note = Some(reason.into());
             }
@@ -797,7 +809,7 @@ pub async fn remote_spice_radar(
         }
     }
     *PREVIOUS.lock().map_err(|_| "Radar state is unavailable.")? = readings;
-    snapshot.collected_at = iso(Utc::now());
+    snapshot.collected_at = iso_ms(Utc::now());
     Ok(snapshot)
 }
 

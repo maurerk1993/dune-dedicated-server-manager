@@ -20,6 +20,7 @@ mockIPC(async cmd => {
        { id: "sample-2", x: .03, y: .96, state: "inactive" }];
   return { layoutKey: mode === "rotate" ? "sample-next" : "sample-cycle", layoutLabel: "Sample",
     collectedAt: new Date(at).toISOString(), validUntil: new Date(at + (mode === "expire" ? 3000 : 86400000)).toISOString(),
+    stormLogStatus: mode === "no-log" ? "unavailable" : mode === "legacy" ? undefined : "sampled",
     lastStormStartedAt: mode === "rotate" || mode === "no-storm" ? null : mode === "malformed" ? "invalid" : sampleStorm,
     offAtlasCandidates: mode === "rotate" || mode === "expire" ? [
       { id: "example-a", sectors: ["D3", "G7"], remainingResourceUnits: "9007199254740993" },
