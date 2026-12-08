@@ -84,7 +84,7 @@
       "surveyTieBreakCm": [0, 0],
       "activityModel": "boundedUniverseClock",
       "largeSites": [
-        { "sector": "I5", "subcell": [2, 2] },
+        { "sector": "I5", "subcell": [2, 2], "verifiedFieldId": "9205150785407447840" },
         { "sector": "H2", "subcell": [3, 2] },
         { "sector": "H8", "subcell": [3, 1] }
       ]

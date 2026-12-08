@@ -19,6 +19,7 @@ SOURCE = ROOT / "scripts/data/spice-radar-reviewed-sites.json"
 ATLAS = ROOT / "crates/dune-manager-core/data/spice-radar-layouts.json"
 MODELS = {"observedBalanceTransitions", "boundedUniverseClock"}
 AXIS_BITS = 21
+AXIS_SIGN = 1 << (AXIS_BITS - 1)
 
 
 def integer(value):
@@ -26,9 +27,13 @@ def integer(value):
 
 
 def field_id(x, y, z):
-    """Pack Unreal cm per axis; do not use a lossy inverse at the map edge."""
-    mask = (1 << AXIS_BITS) - 1
-    return str((x & mask) | ((y & mask) << AXIS_BITS) | ((z & mask) << (2 * AXIS_BITS)))
+    """Pack the native low 20 bits and independent sign for each 21-bit lane."""
+    def lane(coordinate):
+        # A raw 21-bit mask would use the wrapped magnitude as the sign near
+        # either map edge. The game instead records the original sign.
+        return (coordinate & (AXIS_SIGN - 1)) | (AXIS_SIGN if coordinate < 0 else 0)
+
+    return str(lane(x) | (lane(y) << AXIS_BITS) | (lane(z) << (2 * AXIS_BITS)))
 
 
 def survey_position(site, bounds, tie):
@@ -108,8 +113,7 @@ def compile_atlas(source):
                 # Keep the reviewed unwrapped XY (and its source) separate from
                 # the exact observed height. Never promote a height guess.
                 height = site["verifiedHeightCm"]
-                half = 1 << (AXIS_BITS - 1)
-                if known is None or not integer(height) or not -half <= height < half:
+                if known is None or not integer(height) or not -AXIS_SIGN <= height < AXIS_SIGN:
                     raise ValueError("verified height needs a valid signed height and exact field ID")
                 z = height
             fid = field_id(x, y, z)

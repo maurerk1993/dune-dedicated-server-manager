@@ -452,21 +452,27 @@ fn observations(
 }
 
 fn possible_sectors(field_id: i64) -> Vec<String> {
-    const PERIOD: i64 = 1 << 21;
-    const MASK: i64 = PERIOD - 1;
+    const AXIS_BITS: u32 = 21;
+    const PERIOD: i64 = 1 << (AXIS_BITS - 1);
+    const MASK: i64 = (1 << AXIS_BITS) - 1;
     const MAP_MIN: i64 = -1_270_000;
     const MAP_MAX: i64 = 1_168_400;
     let axis = |raw: i64| {
-        [-PERIOD, 0, PERIOD]
+        let remainder = raw & (PERIOD - 1);
+        let negative = raw & PERIOD != 0;
+        let wraps = if negative { [-2, -1, 0] } else { [0, 1, 2] };
+        wraps
             .into_iter()
-            .map(move |offset| raw + offset)
-            .filter(|value| (MAP_MIN..MAP_MAX).contains(value))
+            .map(move |wrap| remainder + wrap * PERIOD)
+            // The sign is taken before quantization, so a negative value can
+            // round to zero. Include that edge without mixing other signs.
+            .filter(move |value| (MAP_MIN..MAP_MAX).contains(value) && (!negative || *value <= 0))
             .map(|value| ((value - MAP_MIN) * 9 / (MAP_MAX - MAP_MIN)) as u8)
     };
     let mut sectors = Vec::new();
-    // A signed 21-bit coordinate can wrap at map edges. Show every valid
-    // sector rather than silently plotting the nearest signed representation.
-    for y in axis((field_id >> 21) & MASK) {
+    // Funcom stores 20 coordinate bits and a separate sign bit. List every
+    // in-bounds alias with that sign, not a single decoded coordinate.
+    for y in axis((field_id >> AXIS_BITS) & MASK) {
         for x in axis(field_id & MASK) {
             sectors.push(format!("{}{}", char::from(b'I' - y), x + 1));
         }
@@ -845,8 +851,9 @@ mod tests {
         }
     }
     fn packed_xy(x: i64, y: i64) -> i64 {
-        const MASK: i64 = (1 << 21) - 1;
-        (x & MASK) | ((y & MASK) << 21)
+        const SIGN: i64 = 1 << 20;
+        let axis = |cm: i64| (cm & (SIGN - 1)) | if cm < 0 { SIGN } else { 0 };
+        axis(x) | (axis(y) << 21)
     }
 
     #[test]
@@ -854,8 +861,88 @@ mod tests {
         assert_eq!(possible_sectors(packed_xy(-500_000, 350_000)), ["D3"]);
         assert_eq!(
             possible_sectors(packed_xy(1_100_000, -1_100_000) | (1 << 42)),
-            ["I2", "I9", "A2", "A9"]
+            ["I5", "I9", "E5", "E9"]
         );
+        assert_eq!(possible_sectors(packed_xy(0, 350_000)), ["D5", "D9"]);
+        assert_eq!(
+            possible_sectors(packed_xy(-(1 << 20), 350_000)),
+            ["D1", "D5"]
+        );
+        assert_eq!(
+            possible_sectors(packed_xy(1_168_400, -1_270_000)),
+            ["I6", "F6"]
+        );
+        assert_eq!(
+            possible_sectors(packed_xy(1_168_399, -1_270_001)),
+            ["F6", "F9"]
+        );
+    }
+
+    #[test]
+    fn layout_six_i5_native_edge_key_matches_changing_saved_field() {
+        let a = atlas(ATLAS).unwrap();
+        let l = a
+            .layouts
+            .iter()
+            .find(|l| l.build == OFF_ATLAS_BUILD && l.layout == 6)
+            .unwrap();
+        let c = parse_cycle(
+            &context()
+                .replace("12345-0-shipping", OFF_ATLAS_BUILD)
+                .replace("layout 05", "layout 06"),
+            now(),
+        )
+        .unwrap();
+        let i5 = l
+            .pits
+            .iter()
+            .find(|s| ((s.x * 9.0) as u8, (s.y * 9.0) as u8) == (4, 0))
+            .unwrap();
+        // Derived from the reviewed I5 lattice XY (-101600, -1117600);
+        // the test height, times and balances below are synthetic.
+        const I5_XY: i64 = 0x03de_4c1e_7320;
+        assert_eq!(packed_xy(-101_600, -1_117_600), I5_XY);
+        assert_eq!(
+            i5.lookup().unwrap().parse::<i64>().unwrap() & XY_MASK,
+            I5_XY
+        );
+        assert_eq!(possible_sectors(I5_XY), ["I1", "I5", "E1", "E5"]);
+
+        let id = (1_234_i64 << 42) | I5_XY;
+        let start = Instant::now();
+        let read = |seconds, balance, previous| {
+            let checked_at = now() + chrono::TimeDelta::seconds(seconds);
+            let origin = c.start.timestamp() - 60;
+            let rows = format!(
+                "clock|{origin}|120000000|{}\noccupied|{I5_XY}|{id}|1\ncovered-field|{I5_XY}|{id}|59|{balance}\ncoverage-complete\nradar-complete",
+                checked_at.timestamp()
+            );
+            let batch = observations(&rows, l, &c, checked_at).unwrap();
+            assert!(off_atlas_candidates(&batch, &c, checked_at).is_empty());
+            let mut reading = observe(
+                1,
+                start + Duration::from_secs(seconds as u64),
+                checked_at.timestamp_millis(),
+                batch.fields,
+                previous,
+            );
+            reading.occupancy = batch.occupancy;
+            // The time range crosses the reset, so it cannot independently
+            // prove freshness. The balance transition must do that instead.
+            confirm_current_cycle(&mut reading, batch.clock.unwrap(), &c, checked_at);
+            reading
+        };
+        let first = read(0, 2_300_000, None);
+        assert_eq!(site_reading(Some(&first), i5), (State::Unknown, None));
+        let second = read(60, 2_100_000, Some(first));
+        assert_eq!(observed_field_id(&second, i5), Some(id.to_string()));
+        let (state, event) = site_reading(Some(&second), i5);
+        assert_eq!(state, State::Active);
+        assert!(event.is_some());
+        assert_eq!(second.fields[&id.to_string()].remaining, 2_100_000);
+        for other in l.pits.iter().filter(|s| !std::ptr::eq(*s, i5)) {
+            assert_eq!(site_reading(Some(&second), other), (State::Unknown, None));
+        }
     }
 
     #[test]

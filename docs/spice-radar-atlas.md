@@ -20,8 +20,16 @@ At an exact half-step the source observation permits two positions; the
 recorded ±1 cm tie-break chooses the side whose **whole layout** matches the
 independent game-file reference. No positions in this path come from the check
 dataset. Counts, positions, and sectors were compared, not just names. The
-remaining layouts were corroborated offline; only 05 was tested against an
-actual positive field record. Other builds are not automatically supported.
+remaining layouts were corroborated offline. Layouts 05 and 06 have positive
+field-record calibration. Other builds are not automatically supported.
+
+For this build, Funcom's persisted coordinate key uses three 21-bit lanes.
+Each lane contains the low 20 bits of the rounded coordinate in centimetres
+and a separately set sign bit. Applying a 21-bit two's-complement mask to
+the coordinate instead can change the key at the map edges, as at I5 in
+Layout 06. Correcting the encoding affects 17 keys across nine layouts; the
+unwrapped positions and map pins do not change. The compiler checks for
+horizontal key collisions within each layout.
 
 **Layout 07 is a separate reconstruction.** The Coastal survey marks its
 three apparent sites as incomplete, approximate transcription. We discarded
@@ -120,10 +128,11 @@ A record also needs independent evidence that its saved game-clock token is
 from the current rotation. Do not read more data or guess when the clock or
 snapshot is incomplete.
 
-The packed coordinates can wrap at the edges. Report every in-bounds sector
-consistent with the key, rather than using the signed decode as a unique
-position. Off-atlas results are **not confirmed in-game** and do not create
-map pins, alter the active count, or persist beyond the current reading.
+The low 20 bits repeat every 1,048,576 cm. Report every in-bounds sector
+consistent with both the low bits and the separate sign, rather than using
+a packed key as a unique position. Off-atlas results are **not confirmed
+in-game** and do not create map pins, alter the active count, or persist
+beyond the current reading.
 Verify a candidate in-game and corroborate its build, layout and position
 before using it to amend the bundled atlas. Do not ship live observations as
 atlas data without that verification.
@@ -198,8 +207,8 @@ and ready Deep Desert instance. Do not force a blow or change game settings.
    guards axis reversals and off-by-one errors. Mark a `verifiedFieldId` only when
    supported by exact key/position evidence on that build. Otherwise the packed
    position is a candidate. The compiler rejects collisions, including edge-wrap
-   aliases. Do **not** derive the map pin by decoding an ID at a map boundary:
-   the 21-bit coordinate fields can wrap there.
+   aliases. Do **not** derive the map pin from a packed ID alone: different
+   same-sign coordinates can encode to the same key.
 3. Leave `activityModel` absent unless the build's read-only field evidence and
    cycle/clock interpretation have been verified independently. A timer field is
    not necessarily Unix time. Do not promote a row just because its remaining
