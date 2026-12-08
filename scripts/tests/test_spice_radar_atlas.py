@@ -42,6 +42,27 @@ class SpiceAtlasTests(unittest.TestCase):
         self.assertEqual(row["pits"][0]["x"], 0)
         self.assertLess(candidate["y"], 1)
 
+    def test_each_lane_preserves_the_original_sign_past_the_signed_edge(self):
+        # The native representation keeps the sign even when the low bits
+        # alias another coordinate. A raw 21-bit mask flips it at this edge.
+        edge = 1 << 20
+        for coordinate, lane in [(edge + 7, 7), (-edge - 1, 2 * edge - 1),
+                                 (edge, 0), (-2 * edge, edge)]:
+            for axis in range(3):
+                with self.subTest(coordinate=coordinate, axis=axis):
+                    position = [0, 0, 0]
+                    position[axis] = coordinate
+                    self.assertEqual(atlas.field_id(*position), str(lane << (21 * axis)))
+
+    def test_layout_six_i5_matches_the_reviewed_native_key_at_its_original_pin(self):
+        source = json.loads(atlas.SOURCE.read_text("utf-8"))
+        row = next(row for row in source["layouts"] if row["build"] == "2196818-0-shipping" and row["layout"] == 6)
+        index = next(i for i, site in enumerate(row["largeSites"]) if site["sector"] == "I5")
+        compiled = atlas.compile_atlas({"schemaVersion": 1, "layouts": [row]})
+        self.assertEqual(compiled["layouts"][0]["pits"][index], {
+            "fieldId": "9205150785407447840", "x": 0.4791666666666667, "y": 0.0625,
+        })
+
     def test_rejects_invalid_layouts(self):
         for change in [
             {"allLargeSitesReviewed": False}, {"build": "latest"}, {"layout": True},
@@ -64,9 +85,9 @@ class SpiceAtlasTests(unittest.TestCase):
             atlas.compile_atlas(data)
         data = example()
         row = data["layouts"][0]
-        row["sectorBoundsCm"] = [0, 0, 1 << 22, 90]
+        row["sectorBoundsCm"] = [0, 0, 1 << 21, 90]
         # XY alias still ambiguous even when the two sites carry different Z.
-        row["largeSites"][1] = {"positionCm": [1 << 21, 0, -1], "sector": "I5"}
+        row["largeSites"][1] = {"positionCm": [1 << 20, 0, -1], "sector": "I5"}
         with self.assertRaisesRegex(ValueError, "aliased"):
             atlas.compile_atlas(data)
 
