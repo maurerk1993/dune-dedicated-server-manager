@@ -68,6 +68,12 @@ Docker is not currently part of this repo. Check for Docker/Compose files if the
 task suggests it, but do not force Docker validation when the project has no
 Docker surface.
 
+## Archived Features
+
+Spice Radar was removed in v0.14.0. See
+[the archived implementation note](docs/spice-radar-archive.md) for the last
+released source tag, verified behavior, and what must be proven before a revisit.
+
 ## Release And Ownership Notes
 
 ### Privacy before every GitHub publication

@@ -16,7 +16,7 @@ import subprocess
 import time
 import uuid
 
-from spice_radar_ledger_postgres import ROOT, local_docker
+from local_docker_fixture import ROOT, local_docker
 
 
 NATIVE_FINGERPRINT = "06fba72c26a1fc276134adc44a14cb8c"

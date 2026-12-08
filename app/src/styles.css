@@ -759,10 +759,6 @@ body {
 .server-detail-tab-bar > .rt-TabsList { flex: 1; min-width: 0; overflow-x: auto; }
 .dashboard-reset-slot { flex-shrink: 0; margin-left: auto; }
 .dashboard-reset-slot:empty { display: none; }
-.radar-credits { color: var(--color-text-secondary); font-size: 13px; }
-.radar-credits summary { color: var(--color-text-primary); cursor: pointer; }
-.radar-credits details { margin-top: 6px; }
-.radar-credits pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--font-mono); }
 .dashboard-reset-layout {
   display: inline-flex;
   align-items: center;

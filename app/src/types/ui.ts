@@ -5,8 +5,7 @@ export type ServerSubPage =
   | "users"
   | "admin"
   | "welcome"
-  | "tasks"
-  | "spice-radar";
+  | "tasks";
 
 export type ActivePage =
   | { kind: "servers" }
@@ -24,7 +23,6 @@ export const SERVER_SUB_PAGES: readonly ServerSubPage[] = [
   "admin",
   "welcome",
   "tasks",
-  "spice-radar",
 ] as const;
 
 export const MANAGEMENT_SUB_PAGES: readonly ServerSubPage[] = [
