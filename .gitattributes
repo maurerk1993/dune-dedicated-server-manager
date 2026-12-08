@@ -1,7 +1,2 @@
 # Preserve PDF byte offsets and compressed streams across Windows checkouts.
 *.pdf binary
-
-# These scripts are embedded into the Windows desktop executable and sent
-# verbatim to Alpine sh/psql. Their checked-out bytes must be Unix text.
-app/src-tauri/src/commands/spice_radar/*.sh text eol=lf
-app/src-tauri/src/commands/spice_radar/*.sql text eol=lf

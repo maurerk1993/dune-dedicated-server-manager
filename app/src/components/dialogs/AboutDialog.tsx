@@ -4,12 +4,9 @@ import { InfoCircledIcon } from "@radix-ui/react-icons";
 import { Button, Dialog, Flex, IconButton, Link, Text } from "@radix-ui/themes";
 
 import { openExternal } from "../../services/tauri";
-import radarLicense from "../../../../licenses/Spice-Radar-Coastal-LICENSE.txt?raw";
-import radarNotice from "../../../../licenses/Spice-Radar-Coastal-NOTICE.txt?raw";
 
 const REPO_URL = "https://github.com/maurerk1993/dune-dedicated-server-manager";
 const ISSUES_URL = `${REPO_URL}/issues`;
-const ATLAS_SOURCE_URL = "https://github.com/coastal-ms/DST-DuneServerTool";
 
 /**
  * Small info button (sits next to "Check for updates") that opens an About
@@ -82,18 +79,6 @@ export default function AboutDialog() {
               Report an issue
             </Link>
           </Flex>
-          <details className="radar-credits">
-            <summary>Spice Radar map observations</summary>
-            <p>
-              Adapted from the community survey in{" "}
-              <Link href={ATLAS_SOURCE_URL} onClick={(e) => { e.preventDefault(); openLink(ATLAS_SOURCE_URL)(); }}>
-                DST-DuneServerTool
-              </Link>
-              . Survey credits: Wick and DrkShrk. Copyright 2026 Coastal. Licensed under Apache 2.0.
-            </p>
-            <details><summary>Notice</summary><pre>{radarNotice}</pre></details>
-            <details><summary>Apache License, Version 2.0</summary><pre>{radarLicense}</pre></details>
-          </details>
         </Flex>
 
         <Flex gap="3" justify="end" mt="5">
