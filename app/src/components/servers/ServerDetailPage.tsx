@@ -30,6 +30,7 @@ import StatusPill from "../ui/StatusPill";
 import ServerAutoRefreshControl from "./ServerAutoRefreshControl";
 import ServerDashboard from "./ServerDashboard";
 import ServerMaps from "./ServerMaps";
+import ServerConfiguration from "./ServerConfiguration";
 import ServerPods from "./ServerPods";
 import AdminTab, { type AdminTabPrefill } from "../management/AdminTab";
 import AutomatedTasksTab from "../management/AutomatedTasksTab";
@@ -236,6 +237,10 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
                   </Tabs.Trigger>
                 </>
               ) : null}
+              <Tabs.Trigger value="configuration">
+                <MixerHorizontalIcon />
+                Configuration
+              </Tabs.Trigger>
             </Tabs.List>
             <div ref={setLayoutResetTarget} className="dashboard-reset-slot" />
           </div>
@@ -277,6 +282,10 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
               onStartBattlegroup={onStartBattlegroup}
               onStopBattlegroup={onStopBattlegroup}
             />
+          </Tabs.Content>
+          <Tabs.Content value="configuration" className="server-detail-tab-content">
+            <ServerConfiguration key={server.id} server={server} status={status}
+              statusError={statusError} busyLabel={busyLabel} now={now} />
           </Tabs.Content>
           <Tabs.Content value="pods" className="server-detail-tab-content">
             <ServerPods

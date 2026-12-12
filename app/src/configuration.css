@@ -1,0 +1,275 @@
+.dm-main.cfg {
+  & .cfg-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0 0 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  & .cfg-nav button {
+    padding: 8px 13px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--mut);
+    font: inherit;
+    font-weight: 500;
+  }
+  & .cfg-nav button[aria-pressed="true"],
+  & .cfg-nav button:hover {
+    border-color: var(--g);
+    color: var(--g);
+  }
+  & .cfg-tool {
+    padding: 18px;
+  }
+  & .cfg-tool h2 {
+    margin-right: auto;
+  }
+  & .cfg-tool :is(p, code) {
+    color: #cbc7c2;
+  }
+  & .cfg-tool .dm-flex {
+    flex-wrap: wrap;
+  }
+  & .cfg-tool button.cfg-btn {
+    border: 1px solid #424345;
+    padding: 7px 12px;
+    background: #26272a;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  & .cfg-tool button:disabled {
+    color: #979595;
+  }
+  & .cfg-fields,
+  & .cfg-result {
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    margin: 16px 0;
+  }
+  & .cfg-fields label {
+    font-weight: 500;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  & .cfg-fields :is(input, select) {
+    background: #151618;
+    border: 1px solid #414246;
+    font-size: 13px;
+    width: 100%;
+    border-radius: 5px;
+    padding: 8px;
+    color: #f1ece5;
+  }
+  & .cfg-tool :is(input, select):focus-visible {
+    outline: 2px solid var(--g);
+  }
+  & .cfg-result {
+    padding: 14px 18px;
+    background: #242528;
+    border-radius: 7px;
+  }
+  & .cfg-result strong {
+    display: block;
+    font-size: 21px;
+    margin-top: 5px;
+  }
+  & .cfg-tool .dm-pair {
+    border-top: 1px solid var(--line);
+    padding: 10px 0;
+    flex-wrap: wrap;
+  }
+  & .cfg-tool .cfg-map {
+    cursor: pointer;
+  }
+  & .cfg-map input {
+    width: 16px;
+    vertical-align: middle;
+    accent-color: var(--g);
+  }
+  & .cfg-tool table {
+    table-layout: fixed;
+  }
+  & .cfg-tool tr > :last-child {
+    width: auto;
+  }
+  & .cfg-tool td {
+    padding-block: 6px;
+  }
+  & .cfg-tool tr > :nth-child(4) {
+    display: table-cell;
+  }
+  @container mapview (max-width:600px) {
+    & .cfg-nav button {
+      flex: auto;
+      padding: 8px 4px;
+      font-size: 12px;
+    }
+    & .cfg-tool {
+      padding: 12px;
+    }
+    & .cfg-tool tr > :first-child {
+      width: 34%;
+    }
+  }
+  --dm-panel: clamp(310px, 27cqw, 376px);
+  --dm-row: 52px;
+  & .cfg-head,
+  & .dm-rowhead,
+  & .dm-alert {
+    flex-wrap: wrap;
+  }
+  & .cfg-head {
+    margin-bottom: 12px;
+  }
+  & .cfg-head h2 {
+    font-size: 20px;
+  }
+  & .cfg-head .grace {
+    margin-right: auto;
+    font-size: 12px;
+  }
+  & .cfg-head button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  & .cfg-search,
+  & select,
+  & input {
+    color: inherit;
+    font: inherit;
+    min-width: 0;
+  }
+  & .cfg-search,
+  & select {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #222326;
+    border: 1px solid #3b3c3e;
+    border-radius: 6px;
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  & .cfg-search {
+    margin-left: auto;
+    flex: 1 1 148px;
+    max-width: 340px;
+    background: #151618;
+    color: var(--mut);
+  }
+  & .cfg-search:focus-within {
+    outline: 2px solid var(--g);
+  }
+  & input {
+    border: 0;
+    background: none;
+    outline: none;
+    width: 100%;
+    color: #f1ece5;
+  }
+  & input::placeholder {
+    color: var(--mut);
+  }
+  & .dm-switch button[aria-pressed="true"] {
+    color: var(--g);
+    background: #403225;
+  }
+  & tr > :is(td, th) {
+    text-align: left;
+  }
+  & tr > :first-child {
+    width: 40%;
+  }
+  & td:first-child small {
+    display: block;
+    margin-top: 2px;
+    font-weight: 400;
+  }
+  & td:first-child button {
+    padding-block: 5px;
+  }
+  & tr.dm-selected:hover {
+    background: #352a1f;
+  }
+  & .dm-badge {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  & code {
+    font: 12px/1.4 var(--font-mono, monospace);
+    color: #e2d3c7;
+  }
+  & .dm-title p {
+    margin: 10px 0 0;
+    color: #cdc8c4;
+  }
+  & .dm-detail {
+    border-top: 1px solid var(--line);
+  }
+  & .dm-pair span {
+    flex-shrink: 1;
+  }
+  & .cfg-sources {
+    font-size: 12px;
+    color: var(--mut);
+    margin: 0 0 12px;
+    line-height: 1.7;
+  }
+  & .cfg-notice {
+    padding: 12px;
+    border-radius: 6px;
+    background: #23303c;
+    color: #a9cff5;
+    margin: 0 0 14px;
+  }
+  & .cfg-notice.warn {
+    background: #372b1f;
+    color: var(--g);
+  }
+  & .cfg-notice p {
+    font-size: 12px;
+    color: #ded6cf;
+    margin: 6px 0 0;
+  }
+  @container dm-t (max-width:580px) {
+    & tr > :nth-child(3),
+    & tr > :last-child,
+    & .dusk-mark {
+      display: none;
+    }
+    & tr > :nth-child(4) {
+      display: table-cell;
+    }
+    & .dm-rowhead {
+      padding: 10px;
+    }
+    & .cfg-search {
+      max-width: none;
+    }
+    & .dm-switch {
+      width: 100%;
+    }
+    & .dm-switch button {
+      flex: auto;
+    }
+  }
+  @container mapview (min-width:821px) {
+    & aside {
+      position: sticky;
+      top: 0;
+      max-height: max(240px, calc(100vh - 215px));
+      overflow-y: auto;
+    }
+  }
+  @container mapview (max-width:820px) {
+    & aside {
+      grid-row: 1;
+    }
+  }
+}

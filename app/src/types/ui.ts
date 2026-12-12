@@ -5,6 +5,7 @@ export type ServerSubPage =
   | "users"
   | "admin"
   | "welcome"
+  | "configuration"
   | "tasks";
 
 export type ActivePage =
@@ -23,6 +24,7 @@ export const SERVER_SUB_PAGES: readonly ServerSubPage[] = [
   "admin",
   "welcome",
   "tasks",
+  "configuration",
 ] as const;
 
 export const MANAGEMENT_SUB_PAGES: readonly ServerSubPage[] = [

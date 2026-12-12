@@ -1,5 +1,6 @@
 mod battlegroup;
 mod component;
+mod configuration;
 mod dashboard;
 mod discovery;
 mod logs;
@@ -18,6 +19,7 @@ pub use battlegroup::{
     restart_remote_battlegroup, start_remote_battlegroup, stop_remote_battlegroup,
 };
 pub use component::{remote_component_log_tail, restart_remote_component};
+pub use configuration::configuration_snapshot;
 pub use dashboard::dashboard_capacity;
 pub use discovery::detect_remote_ubuntu_servers;
 pub use logs::{get_logs_folder, record_operation_log};
