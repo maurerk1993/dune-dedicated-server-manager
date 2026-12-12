@@ -293,7 +293,11 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
             <>
               <Tabs.Content value="users" className="server-detail-tab-content">
                 <ManagementContent tunnelState={tunnelState} tunnelId={tunnelId}>
-                  {(id) => <UsersTab tunnelId={id} onSwitchToAdmin={goToAdmin} />}
+                  {(id) => (
+                    <UsersTab key={JSON.stringify([server.id, id])} tunnelId={id}
+                      serverId={server.id} status={status} statusError={statusError}
+                      busy={busy} onSwitchToAdmin={goToAdmin} />
+                  )}
                 </ManagementContent>
               </Tabs.Content>
               <Tabs.Content value="admin" className="server-detail-tab-content">

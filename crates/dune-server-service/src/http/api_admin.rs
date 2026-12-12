@@ -119,9 +119,17 @@ pub async fn search_xp_event_tags(Query(q): Query<SearchQuery>) -> impl IntoResp
     Json(data::search_xp_event_tags(&query, limit))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct PlayerSearch {
+    q: Option<String>,
+    limit: Option<u32>,
+    #[serde(default)]
+    roster: bool,
+}
+
 pub async fn search_players(
     State(state): State<AppState>,
-    Query(q): Query<SearchQuery>,
+    Query(q): Query<PlayerSearch>,
 ) -> Result<impl IntoResponse, ApiError> {
     let query = q.q.unwrap_or_default();
     let limit = q.limit.unwrap_or(50);
@@ -130,6 +138,7 @@ pub async fn search_players(
         &state.env.cluster,
         &query,
         limit,
+        q.roster,
     ))
     .catch_unwind()
     .await;
@@ -142,6 +151,29 @@ pub async fn search_players(
         }
     };
     Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapActivityRequest {
+    character_id: String,
+}
+
+// Use a body rather than putting a character identifier in request logs.
+pub async fn player_maps(
+    State(state): State<AppState>,
+    Json(req): Json<MapActivityRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let id = req
+        .character_id
+        .parse::<i64>()
+        .ok()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| ApiError::bad_request("invalid character key"))?;
+    let cluster = state.env.cluster.get().await?;
+    let maps =
+        crate::postgres::queries::recent_player_maps(&state.env.pg, &cluster.namespace, id).await?;
+    Ok(Json(maps))
 }
 
 #[derive(Debug, Deserialize)]

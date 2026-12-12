@@ -18,6 +18,7 @@ import type {
   ManagementInstallResult,
   ManagementServiceStatus,
   PlayerDto,
+  RecentMapDto,
   PlayerLocationDto,
   PlayerSpecializationDto,
   PublishResultDto,
@@ -93,6 +94,10 @@ export const managementApi = {
   listTimezones: (tunnelId: string) => invoke<string[]>("ms_list_timezones", { tunnelId }),
   searchPlayers: (tunnelId: string, q: string, limit?: number) =>
     invoke<PlayerDto[]>("ms_search_players", { tunnelId, q, limit }),
+  roster: (tunnelId: string, q: string) =>
+    invoke<PlayerDto[]>("ms_search_players", { tunnelId, q, limit: 200, roster: true }),
+  recentPlayerMaps: (tunnelId: string, characterId: string) =>
+    invoke<RecentMapDto[]>("ms_player_maps", { tunnelId, characterId }),
   playerLocation: (tunnelId: string, flsId: string) =>
     invoke<PlayerLocationDto>("ms_player_location", { tunnelId, flsId }),
   specialization: (tunnelId: string, flsId: string) =>

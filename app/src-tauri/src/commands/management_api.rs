@@ -252,15 +252,55 @@ pub async fn ms_search_players(
     tunnel_id: String,
     q: Option<String>,
     limit: Option<u32>,
+    roster: Option<bool>,
 ) -> Result<Value, String> {
     let port = tunnel_local_port(&registry, &tunnel_id)?;
     let client = ensure_client(&app);
-    get_json(
-        &client,
+    let mut path = search_path("/api/admin/players", q.as_deref(), limit);
+    if roster == Some(true) {
+        path.push(if path.contains('?') { '&' } else { '?' });
+        path.push_str("roster=true");
+    }
+    let mut data = get_json(&client, port, &path).await?;
+    if roster == Some(true) {
+        if let Some(rows) = data.as_array_mut() {
+            for row in rows {
+                label_map(&mut row["session"]);
+            }
+        }
+    }
+    Ok(data)
+}
+
+fn label_map(record: &mut Value) {
+    if let Some(map) = record.get_mut("map") {
+        if let Some(raw) = map.as_str().filter(|s| !s.is_empty()) {
+            *map = Value::String(super::status_naming::friendly_map_name(raw, ""));
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn ms_player_maps(
+    app: tauri::AppHandle,
+    registry: tauri::State<'_, TunnelRegistry>,
+    tunnel_id: String,
+    character_id: String,
+) -> Result<Value, String> {
+    let port = tunnel_local_port(&registry, &tunnel_id)?;
+    let mut data = post_json(
+        &ensure_client(&app),
         port,
-        &search_path("/api/admin/players", q.as_deref(), limit),
+        "/api/admin/player-maps",
+        &serde_json::json!({"characterId": character_id}),
     )
-    .await
+    .await?;
+    if let Some(rows) = data.as_array_mut() {
+        for row in rows {
+            label_map(row);
+        }
+    }
+    Ok(data)
 }
 
 #[tauri::command]

@@ -1,0 +1,181 @@
+.dm-main.du-main {
+  --dm-row: 47px;
+  & .dm-counters {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  & .du-busy {
+    display: block;
+  }
+  & .dm-rowhead {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  & h2 {
+    margin-right: auto;
+  }
+  & .dm-rowhead small {
+    color: var(--mut);
+    background: #2c2d30;
+    border-radius: 4px;
+    padding: 2px 7px;
+    vertical-align: 2px;
+    margin-left: 4px;
+  }
+  & :is(.dm-box button.du-control, select.du-control, .du-search) {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--color-text, #f1ece5);
+    background: #222326;
+    border: 1px solid #3b3c3e;
+    padding: 0 10px;
+    min-height: 32px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  & .dm-box button.du-control:disabled {
+    opacity: 0.5;
+  }
+  & button.du-control[aria-pressed="true"] {
+    color: var(--m);
+    border-color: #39574a;
+    background: #1f2b26;
+  }
+  & .du-search {
+    width: clamp(176px, 24cqw, 320px);
+    background: #151618;
+    color: var(--mut);
+  }
+  & .du-search:focus-within {
+    outline: 2px solid var(--g);
+  }
+  & .du-search input {
+    min-width: 0;
+    width: 100%;
+    border: 0;
+    outline: none;
+    color: #f1ece5;
+    font: inherit;
+    background: transparent;
+  }
+  & .du-search input::placeholder {
+    color: var(--mut);
+  }
+  & :is(td, th) {
+    text-align: left;
+  }
+  & tr > :first-child {
+    width: 26%;
+  }
+  & tr.dm-selected:hover {
+    background: #352a1f;
+  }
+  & :is(.dm-badge, .dm-pair time) {
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  & .dusk-mark {
+    font-size: 11px;
+    letter-spacing: 0.4px;
+    font-weight: 600;
+  }
+  & .du-name {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 7px;
+  }
+  & .du-name .dusk-mark {
+    width: 42px;
+    height: 42px;
+    font-size: 16px;
+  }
+  & .du-name h2 {
+    margin: 0 0 3px;
+  }
+  & .du-hold {
+    margin: 0 0 12px;
+    background: #23303c;
+    color: #d2d8df;
+  }
+  & .du-hold :is(b, svg) {
+    color: #a9cff5;
+  }
+  & .du-recent {
+    border-top: 1px solid var(--line);
+    padding-top: 13px;
+  }
+  & .du-panel .dm-title .du-control {
+    width: auto;
+    height: auto;
+    margin-left: auto;
+  }
+  & .du-panel .dm-title .dm-flex {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  & .du-panel .dm-title {
+    padding: 10px 14px 8px;
+  }
+  &.dm-open .dm-tablebox tr > :nth-child(5) {
+    display: none;
+  }
+  & .dm-pair svg {
+    color: var(--g);
+  }
+  & .dm-rail time {
+    flex: none;
+  }
+  & .dm-pair b {
+    min-width: 0;
+  }
+  @container dm-t (max-width: 900px) {
+    & tr > :nth-child(5) {
+      display: none;
+    }
+    & tr > :nth-child(6) {
+      display: table-cell;
+    }
+    & .du-search {
+      flex: 1 1 120px;
+    }
+  }
+  @container dm-t (max-width: 720px) {
+    & .dm-rowhead h2,
+    & tr > :nth-child(4) {
+      display: none;
+    }
+  }
+  @container dm-t (max-width: 510px) {
+    & tr > :nth-child(3),
+    & tr > :nth-child(6) {
+      display: none;
+    }
+    & .du-search {
+      flex-basis: 100%;
+    }
+    & tr > :first-child {
+      width: 48%;
+    }
+    & .dm-foot span:first-child {
+      display: inline-flex;
+    }
+  }
+  @container mapview (max-width:820px) {
+    & .du-panel {
+      grid-row: 1;
+    }
+    & .dm-counters {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container mapview (max-width:410px) {
+    & .dm-counters {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & .dm-counters > div {
+      border: 0;
+    }
+  }
+}

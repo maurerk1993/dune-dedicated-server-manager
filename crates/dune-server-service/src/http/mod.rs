@@ -100,6 +100,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::get(api_admin::search_players),
         )
         .route(
+            "/api/admin/player-maps",
+            axum::routing::post(api_admin::player_maps),
+        )
+        .route(
             "/api/admin/player-location",
             axum::routing::get(api_admin::player_location),
         )

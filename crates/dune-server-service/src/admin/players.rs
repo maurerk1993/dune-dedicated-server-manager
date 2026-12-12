@@ -12,7 +12,8 @@ pub async fn search_players(
     cluster: &ClusterCache,
     query: &str,
     limit: u32,
+    roster: bool,
 ) -> Result<Vec<Player>> {
     let cluster = cluster.get().await?;
-    pg_search_players(pg, &cluster.namespace, query, limit).await
+    pg_search_players(pg, &cluster.namespace, query, limit, roster).await
 }

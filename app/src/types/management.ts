@@ -273,7 +273,15 @@ export type PlayerDto = {
   controllerId: number;
   /** Exact DB character key, not an account ID or an IEEE-754 number. */
   characterId?: string;
+  session?: {
+    sampledAt: number;
+    loginAt: number | null;
+    graceUntil: number | null;
+    map: string | null;
+  };
 };
+
+export type RecentMapDto = { map: string; lastActiveAt: number };
 
 export type HouseScripPreviewDto = {
   characterId: string;
