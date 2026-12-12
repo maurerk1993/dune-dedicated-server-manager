@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  historyFor,
+  profileKey,
+  type Revision,
+  retention,
+} from "../../utils/configuration-history";
+import { ConfigHistory, MultiplierPlanner, MemoryPlanner } from "./ConfigurationTools";
 import {
   ArrowRightIcon,
   CheckCircledIcon,
@@ -119,6 +126,27 @@ export default function ServerConfiguration({
   now,
 }: Props) {
   const [snapshot, setSnapshot] = useState<ConfigSnapshot>();
+  const [page, setPage] = useState("Inspector");
+  const [history, setHistory] = useState<Revision[] | null>([]);
+  const profile = useRef<string>();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    let cancelled = false;
+    void profileKey(server.id)
+      .then((id) => {
+        if (cancelled) return;
+        profile.current = id;
+        setHistory(historyFor(id));
+      })
+      .catch(() => {
+        if (!cancelled) setHistory(null);
+      });
+    return () => {
+      cancelled = true;
+      mounted.current = false;
+    };
+  }, [server.id]);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [lastTry, setLastTry] = useState(0);
@@ -157,7 +185,9 @@ export default function ServerConfiguration({
     setLastTry(Date.now());
     try {
       const files = await checkConfiguration(remoteServerActionRequest(server));
+      if (!mounted.current) return;
       const next = { checked: Date.now(), build, files };
+      setHistory(profile.current ? historyFor(profile.current, next) : null);
       setSnapshot(next);
       setFailed(false);
       const first = inspect(files).find((i) => i.records.length);
@@ -199,7 +229,7 @@ export default function ServerConfiguration({
         </span>
         <small role="status">
           {snapshot
-            ? (stale ? "Last success · stale" : "Checked") +
+            ? (stale ? "Last success · stale" : "Settings checked") +
               " " +
               new Date(snapshot.checked).toLocaleTimeString()
             : "Reference library · no files checked"}
@@ -219,175 +249,204 @@ export default function ServerConfiguration({
           Could not confirm the shared settings files. No new reading saved.
         </p>
       )}
-      {snapshot && (
-        <details className="cfg-sources">
-          <summary>
-            {snapshot.files.filter((f) => f.modified).length} files found ·{" "}
-            {snapshot.build || "Unknown build"} · Running values not verified
-          </summary>
-          {snapshot.files.map((f) => (
-            <div key={f.source}>
-              {sourceNames[f.source]} · {f.source} ·{" "}
-              {f.modified
-                ? new Date(f.modified * 1000).toLocaleString() +
-                  " · " +
-                  f.rows.length +
-                  " recognized entries"
-                : "Not found"}
-            </div>
-          ))}
-          <p>Only reviewed keys are checked. Missing optional files are normal.</p>
-        </details>
-      )}
-      {clues.map((c) => (
-        <p key={c.file} className="cfg-notice warn">
-          {c.file} changed after these maps started: {c.maps.join(", ")}. This doesn’t prove a
-          restart is needed.
-        </p>
-      ))}
-      {!!reviews.length && (
-        <div className="dm-alert">
-          <ExclamationTriangleIcon />
-          <strong>
-            {reviews.length} {reviews.length === 1 ? "setting" : "settings"} to review
-          </strong>
-          <span>{stale ? "Previous check" : "Running values not verified"}</span>
-          <button onClick={() => changeMode(mode === "Review" ? "Settings" : "Review")}>
-            {mode === "Review" ? "All settings" : "Review findings"} <ArrowRightIcon />
+      <div className="cfg-nav" role="group" aria-label="Configuration tools">
+        {["Inspector", "History", "Multipliers", "Memory planner"].map((name) => (
+          <button key={name} aria-pressed={name === page} onClick={() => setPage(name)}>
+            {name}
           </button>
-        </div>
-      )}
-      <div className="dm-grid">
-        <div className="dm-box dm-tablebox">
-          <div className="dm-rowhead">
-            <div className="dm-switch">
-              {["Settings", "Console variables"].map((tab) => (
-                <button key={tab} aria-pressed={mode === tab} onClick={() => changeMode(tab)}>
-                  {tab}{" "}
-                  <span>
-                    {items.filter((i) => !!i.earlier === (tab === "Console variables")).length}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <label className="cfg-search">
-              <MagnifyingGlassIcon />
-              <input
-                type="search"
-                placeholder="Search name or key"
-                aria-label="Search reference and file values"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            {mode !== "Review" && (
-              <select
-                aria-label="Filter settings"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                {[
-                  "All checks",
-                  "In files",
-                  "Review",
-                  "In range",
-                  "Recognized",
-                  "File only",
-                  "Reference",
-                ].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            )}
-          </div>
-          <table aria-label={mode}>
-            <thead>
-              <tr>
-                <th>
-                  {mode === "Console variables"
-                    ? "Console variable"
-                    : mode === "Review"
-                      ? "Review"
-                      : "Setting"}
-                </th>
-                <th>File value</th>
-                <th>{mode === "Console variables" ? "Earlier default" : "Range / type"}</th>
-                <th>Check</th>
-                <th aria-label="Details" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const active = chosen?.key === r.key;
-                return (
-                  <tr
-                    key={r.key}
-                    data-id={r.key}
-                    className={active ? "dm-selected" : ""}
-                    onClick={(e) => {
-                      trigger.current = e.currentTarget.querySelector("button");
-                      pick(active ? null : r.key);
-                    }}
-                  >
-                    <td>
-                      <button aria-expanded={active}>
-                        <span className="dusk-mark">
-                          <MixerHorizontalIcon />
-                        </span>
-                        <span>
-                          {r.name}
-                          <small>{r.group}</small>
-                        </span>
-                      </button>
-                    </td>
-                    <td>
-                      {r.value == null && r.records.length
-                        ? "Check details"
-                        : display(r.key, r.value)}
-                    </td>
-                    <td>
-                      {mode === "Console variables"
-                        ? display(r.key, r.earlier)
-                        : r.rule.includes(",")
-                          ? "Options"
-                          : range(r.rule)}
-                    </td>
-                    <td>
-                      <span
-                        className={
-                          "dm-badge " +
-                          (r.issues.length
-                            ? "gold"
-                            : r.check === "In range" || r.check === "Recognized"
-                              ? "play"
-                              : "grace")
-                        }
-                      >
-                        {r.issues.length ? (
-                          <ExclamationTriangleIcon />
-                        ) : r.check === "In range" || r.check === "Recognized" ? (
-                          <CheckCircledIcon />
-                        ) : (
-                          <ReaderIcon />
-                        )}
-                        {r.check}
-                      </span>
-                    </td>
-                    <td>
-                      <ChevronRightIcon />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <div className="dm-foot">
-            <span aria-live="polite">{rows.length ? rows.length + " shown" : "No matches"}</span>
-            <span>Reviewed settings only</span>
-          </div>
-        </div>
-        {chosen && <Details item={chosen} close={close} />}
+        ))}
       </div>
+      {page === "History" ? (
+        <ConfigHistory
+          rows={history?.filter((r) => now - r.checked < retention) ?? null}
+          clear={() => {
+            if (profile.current) setHistory(historyFor(profile.current, "clear"));
+          }}
+        />
+      ) : page === "Multipliers" ? (
+        <MultiplierPlanner items={items} />
+      ) : page === "Memory planner" ? (
+        <MemoryPlanner
+          server={server}
+          status={valid ? status : undefined}
+          now={now}
+          busyLabel={busyLabel}
+        />
+      ) : (
+        <>
+          {snapshot && (
+            <details className="cfg-sources">
+              <summary>
+                {snapshot.files.filter((f) => f.modified).length} files found ·{" "}
+                {snapshot.build || "Unknown build"} · Running values not verified
+              </summary>
+              {snapshot.files.map((f) => (
+                <div key={f.source}>
+                  {sourceNames[f.source]} · {f.source} ·{" "}
+                  {f.modified
+                    ? new Date(f.modified * 1000).toLocaleString() +
+                      " · " +
+                      f.rows.length +
+                      " recognized entries"
+                    : "Not found"}
+                </div>
+              ))}
+              <p>Only reviewed keys are checked. Missing optional files are normal.</p>
+            </details>
+          )}
+          {clues.map((c) => (
+            <p key={c.file} className="cfg-notice warn">
+              {c.file} changed after these maps started: {c.maps.join(", ")}. This doesn’t prove a
+              restart is needed.
+            </p>
+          ))}
+          {!!reviews.length && (
+            <div className="dm-alert">
+              <ExclamationTriangleIcon />
+              <strong>
+                {reviews.length} {reviews.length === 1 ? "setting" : "settings"} to review
+              </strong>
+              <span>{stale ? "Previous check" : "Running values not verified"}</span>
+              <button onClick={() => changeMode(mode === "Review" ? "Settings" : "Review")}>
+                {mode === "Review" ? "All settings" : "Review findings"} <ArrowRightIcon />
+              </button>
+            </div>
+          )}
+          <div className="dm-grid">
+            <div className="dm-box dm-tablebox">
+              <div className="dm-rowhead">
+                <div className="dm-switch">
+                  {["Settings", "Console variables"].map((tab) => (
+                    <button key={tab} aria-pressed={mode === tab} onClick={() => changeMode(tab)}>
+                      {tab}{" "}
+                      <span>
+                        {items.filter((i) => !!i.earlier === (tab === "Console variables")).length}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <label className="cfg-search">
+                  <MagnifyingGlassIcon />
+                  <input
+                    type="search"
+                    placeholder="Search name or key"
+                    aria-label="Search reference and file values"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+                {mode !== "Review" && (
+                  <select
+                    aria-label="Filter settings"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  >
+                    {[
+                      "All checks",
+                      "In files",
+                      "Review",
+                      "In range",
+                      "Recognized",
+                      "File only",
+                      "Reference",
+                    ].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <table aria-label={mode}>
+                <thead>
+                  <tr>
+                    <th>
+                      {mode === "Console variables"
+                        ? "Console variable"
+                        : mode === "Review"
+                          ? "Review"
+                          : "Setting"}
+                    </th>
+                    <th>File value</th>
+                    <th>{mode === "Console variables" ? "Earlier default" : "Range / type"}</th>
+                    <th>Check</th>
+                    <th aria-label="Details" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const active = chosen?.key === r.key;
+                    return (
+                      <tr
+                        key={r.key}
+                        data-id={r.key}
+                        className={active ? "dm-selected" : ""}
+                        onClick={(e) => {
+                          trigger.current = e.currentTarget.querySelector("button");
+                          pick(active ? null : r.key);
+                        }}
+                      >
+                        <td>
+                          <button aria-expanded={active}>
+                            <span className="dusk-mark">
+                              <MixerHorizontalIcon />
+                            </span>
+                            <span>
+                              {r.name}
+                              <small>{r.group}</small>
+                            </span>
+                          </button>
+                        </td>
+                        <td>
+                          {r.value == null && r.records.length
+                            ? "Check details"
+                            : display(r.key, r.value)}
+                        </td>
+                        <td>
+                          {mode === "Console variables"
+                            ? display(r.key, r.earlier)
+                            : r.rule.includes(",")
+                              ? "Options"
+                              : range(r.rule)}
+                        </td>
+                        <td>
+                          <span
+                            className={
+                              "dm-badge " +
+                              (r.issues.length
+                                ? "gold"
+                                : r.check === "In range" || r.check === "Recognized"
+                                  ? "play"
+                                  : "grace")
+                            }
+                          >
+                            {r.issues.length ? (
+                              <ExclamationTriangleIcon />
+                            ) : r.check === "In range" || r.check === "Recognized" ? (
+                              <CheckCircledIcon />
+                            ) : (
+                              <ReaderIcon />
+                            )}
+                            {r.check}
+                          </span>
+                        </td>
+                        <td>
+                          <ChevronRightIcon />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="dm-foot">
+                <span aria-live="polite">
+                  {rows.length ? rows.length + " shown" : "No matches"}
+                </span>
+                <span>Reviewed settings only</span>
+              </div>
+            </div>
+            {chosen && <Details item={chosen} close={close} />}
+          </div>
+        </>
+      )}
     </div>
   );
 }

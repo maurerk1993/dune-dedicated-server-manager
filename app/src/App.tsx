@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { historyFor } from "./utils/configuration-history";
 import { Box, Flex, Theme } from "@radix-ui/themes";
 
 import AppErrorBoundary from "./components/AppErrorBoundary";
@@ -19,6 +21,12 @@ import { useActivePage } from "./hooks/useActivePage";
 import { log } from "./utils/logging";
 
 export function App() {
+  useEffect(() => {
+    historyFor();
+    // Desktop storage only; no SSH, polling or file logging.
+    const timer = window.setInterval(() => historyFor(), 3600000);
+    return () => window.clearInterval(timer);
+  }, []);
   const {
     logLevelFilter,
     setLogLevelFilter,

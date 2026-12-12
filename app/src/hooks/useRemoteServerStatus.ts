@@ -20,6 +20,7 @@ import { errorMessage } from "../utils/errors";
 import { withTimeout } from "../utils/async";
 import { recordSnapshot, forgetSamples } from "../utils/dashboard-history";
 import { playerActivity } from "../utils/player-activity";
+import { historyFor, profileKey } from "../utils/configuration-history";
 import { mapRows } from "../utils/dashboard-maps";
 import { forgetMaps, interruptMaps, observeMaps } from "../utils/map-observations";
 import { log } from "../utils/logging";
@@ -222,6 +223,7 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
   };
 
   const clearStatusForServer = (serverId: string) => {
+    void profileKey(serverId).then(key => historyFor(key, "clear")).catch(() => {});
     forgetSamples(serverId);
     playerActivity.forget(serverId);
     forgetMaps(serverId);
