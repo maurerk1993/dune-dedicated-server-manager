@@ -43,6 +43,8 @@ pub struct PgClient {
     kubectl: KubectlClient,
     config: PgConfig,
     inner: Mutex<Option<Arc<ClientState>>>,
+    // Never set transaction parameters on the connection shared with admin commands.
+    roster: Mutex<Option<(String, ClientState)>>,
 }
 
 pub struct ClientState {
@@ -55,6 +57,7 @@ impl PgClient {
             kubectl,
             config,
             inner: Mutex::new(None),
+            roster: Mutex::new(None),
         }
     }
 
@@ -81,6 +84,22 @@ impl PgClient {
     /// state, such as an explicit SQL transaction.
     pub async fn dedicated_client(&self, namespace: &str) -> Result<ClientState> {
         self.connect(namespace).await
+    }
+
+    /// One reusable, serialized connection for Users. Cap waiters as well as SQL.
+    pub(super) async fn roster_client(
+        &self,
+        namespace: &str,
+    ) -> Result<tokio::sync::MappedMutexGuard<'_, Client>> {
+        let mut guard = tokio::time::timeout(Duration::from_secs(2), self.roster.lock())
+            .await
+            .context("roster busy")?;
+        if !matches!(guard.as_ref(), Some((ns, s)) if ns == namespace && !s.client.is_closed()) {
+            *guard = Some((namespace.to_owned(), self.connect(namespace).await?));
+        }
+        Ok(tokio::sync::MutexGuard::map(guard, |s| {
+            s.as_mut().unwrap().1.client_mut()
+        }))
     }
 
     async fn connect(&self, namespace: &str) -> Result<ClientState> {

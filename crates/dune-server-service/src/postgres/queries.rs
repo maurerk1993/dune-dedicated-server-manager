@@ -54,6 +54,71 @@ pub struct Player {
     pub controller_id: i64,
     #[serde(rename = "characterId", skip_serializing_if = "Option::is_none")]
     pub character_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionFacts>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFacts {
+    pub sampled_at: i64,
+    pub login_at: Option<i64>,
+    pub grace_until: Option<i64>,
+    pub map: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentMap {
+    map: String,
+    last_active_at: i64,
+}
+
+const ROSTER_LIMITS: &str = "SET LOCAL statement_timeout = '5s';
+    SET LOCAL lock_timeout = '1s';
+    SET LOCAL idle_in_transaction_session_timeout = '5s'";
+
+// One latest timestamp per character/map/dimension, NOT an itinerary.
+// The deployed primary key begins with character_id. Refuse a scan after a schema change.
+const ACTIVITY_INDEX: &str = "
+SELECT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_index AS i
+    WHERE i.indrelid = pg_catalog.to_regclass('dune.player_map_dimension_activity')
+      AND i.indisvalid AND i.indisready AND i.indisprimary
+      AND pg_catalog.pg_get_indexdef(i.indexrelid, 1, true) = 'character_id'
+)";
+const RECENT_MAPS: &str = "
+SELECT m.map_name, floor(extract(epoch FROM max(a.last_active_at)) * 1000)::bigint
+FROM dune.player_map_dimension_activity a
+JOIN dune.map_names m ON m.map_name_id = a.map_name_id
+WHERE a.character_id = $1::bigint
+  AND a.last_active_at BETWEEN (statement_timestamp() AT TIME ZONE 'UTC') - interval '7 days'
+                           AND (statement_timestamp() AT TIME ZONE 'UTC')
+GROUP BY m.map_name ORDER BY max(a.last_active_at) DESC, m.map_name
+LIMIT 5";
+
+pub async fn recent_player_maps(pg: &PgClient, namespace: &str, id: i64) -> Result<Vec<RecentMap>> {
+    let mut client = pg.roster_client(namespace).await?;
+    let tx = client.build_transaction().read_only(true).start().await?;
+    tx.batch_execute(ROSTER_LIMITS).await?;
+    if !tx
+        .query_one(ACTIVITY_INDEX, &[])
+        .await?
+        .try_get::<_, bool>(0)?
+    {
+        tx.rollback().await?;
+        return Err(anyhow!("recent map activity not supported"));
+    }
+    let rows = tx.query(RECENT_MAPS, &[&id]).await?;
+    tx.rollback().await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(RecentMap {
+                map: row.try_get(0)?,
+                last_active_at: row.try_get(1)?,
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -293,7 +358,19 @@ const LEVEL_COLUMN_CANDIDATES: &[&str] = &[
     "total_level",
 ];
 
-fn players_sql(level_expr: &str, character_id_expr: &str) -> String {
+fn players_sql(level_expr: &str, character_id_expr: &str, roster: bool) -> String {
+    let session_fields = if roster {
+        ", floor(extract(epoch FROM ps.last_login_time) * 1000)::bigint AS login_at,
+         floor(extract(epoch FROM ps.reconnect_grace_period_end) * 1000)::bigint AS grace_until,
+         a.map AS pawn_map"
+    } else {
+        ""
+    };
+    let session_result = if roster {
+        ", floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint, login_at, grace_until, pawn_map"
+    } else {
+        ""
+    };
     format!(
         r#"
 WITH matches AS (
@@ -311,6 +388,7 @@ WITH matches AS (
         COALESCE(ps.player_pawn_id, 0)::int8 AS pawn_id,
         COALESCE(ps.player_controller_id, 0)::int8 AS controller_id,
         {character_id_expr} AS character_id
+        {session_fields}
     FROM dune.player_state ps
     LEFT JOIN dune.accounts acct           ON acct.id = ps.account_id
     LEFT JOIN dune.encrypted_accounts enc  ON enc.id  = ps.account_id
@@ -321,6 +399,7 @@ WITH matches AS (
 )
 SELECT fls_id, character_name, online_status, last_seen, player_level, partition_id,
        account_id, pawn_id, controller_id, character_id
+       {session_result}
 FROM matches
 WHERE fls_id <> ''
 ORDER BY
@@ -372,12 +451,30 @@ pub async fn search_players(
     namespace: &str,
     query: &str,
     limit: u32,
+    roster: bool,
+) -> Result<Vec<Player>> {
+    if roster {
+        let mut client = pg.roster_client(namespace).await?;
+        let tx = client.build_transaction().read_only(true).start().await?;
+        tx.batch_execute(ROSTER_LIMITS).await?;
+        let result = query_players(&tx, query, limit, true).await;
+        tx.rollback().await?;
+        return result;
+    }
+    let state = pg.client(namespace).await?;
+    query_players(state.client(), query, limit, false).await
+}
+
+async fn query_players(
+    client: &impl tokio_postgres::GenericClient,
+    query: &str,
+    limit: u32,
+    roster: bool,
 ) -> Result<Vec<Player>> {
     let safe_limit = limit.clamp(1, 200) as i64;
     let pattern = format!("%{}%", query);
 
-    let state = pg.client(namespace).await?;
-    let (level_column, has_character_id) = player_picker_columns(state.client()).await?;
+    let (level_column, has_character_id, has_session) = player_picker_columns(client).await?;
     let level_expr = level_column
         .as_deref()
         .map(|column| format!("ps.\"{column}\"::int"))
@@ -387,9 +484,9 @@ pub async fn search_players(
     } else {
         "NULL::text"
     };
-    let sql = players_sql(&level_expr, character_id_expr);
-    let rows = state
-        .client()
+    let session = roster && has_session;
+    let sql = players_sql(&level_expr, character_id_expr, session);
+    let rows = client
         .query(&sql, &[&pattern, &safe_limit])
         .await
         .context("running player search query")?;
@@ -407,6 +504,16 @@ pub async fn search_players(
             pawn_id: row.try_get::<_, i64>(7).unwrap_or_default(),
             controller_id: row.try_get::<_, i64>(8).unwrap_or_default(),
             character_id: row.try_get::<_, Option<String>>(9).ok().flatten(),
+            session: if session {
+                Some(SessionFacts {
+                    sampled_at: row.try_get(10)?,
+                    login_at: row.try_get(11)?,
+                    grace_until: row.try_get(12)?,
+                    map: row.try_get(13)?,
+                })
+            } else {
+                None
+            },
         });
     }
     Ok(out)
@@ -839,11 +946,13 @@ pub async fn resolve_chat_player(
     }))
 }
 
-async fn player_picker_columns(client: &tokio_postgres::Client) -> Result<(Option<String>, bool)> {
+async fn player_picker_columns(
+    client: &impl tokio_postgres::GenericClient,
+) -> Result<(Option<String>, bool, bool)> {
     let candidates = LEVEL_COLUMN_CANDIDATES
         .iter()
         .copied()
-        .chain(["id"])
+        .chain(["id", "last_login_time", "reconnect_grace_period_end"])
         .collect::<Vec<_>>();
     let rows = client
         .query(PLAYER_STATE_COLUMN_SQL, &[&candidates])
@@ -858,12 +967,41 @@ async fn player_picker_columns(client: &tokio_postgres::Client) -> Result<(Optio
         .copied()
         .find(|candidate| available.contains(*candidate))
         .map(str::to_string);
-    Ok((level, available.contains("id")))
+    Ok((
+        level,
+        available.contains("id"),
+        available.contains("last_login_time") && available.contains("reconnect_grace_period_end"),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_fields_are_opt_in_and_do_not_add_per_player_lookups() {
+        let picker = players_sql("NULL::int", "NULL::text", false);
+        let roster = players_sql("NULL::int", "ps.id::text", true);
+        assert!(!picker.contains("reconnect_grace_period_end"));
+        assert!(!picker.contains("sampled_at"));
+        assert!(roster.contains("reconnect_grace_period_end"));
+        assert!(roster.contains("statement_timestamp()"));
+        assert_eq!(
+            roster.matches("JOIN").count(),
+            picker.matches("JOIN").count()
+        );
+        assert!(roster.contains("LIMIT $2"));
+        assert!(!roster.contains("player_map_dimension_activity"));
+    }
+
+    #[test]
+    fn map_history_lookup_is_bounded_and_scoped() {
+        assert!(ACTIVITY_INDEX.contains("indisprimary"));
+        assert!(ACTIVITY_INDEX.contains("1, true) = 'character_id'"));
+        assert!(RECENT_MAPS.contains("a.character_id = $1::bigint"));
+        assert!(RECENT_MAPS.contains("interval '7 days'"));
+        assert!(RECENT_MAPS.ends_with("LIMIT 5"));
+    }
 
     #[test]
     fn specialization_level_is_clamped_before_xp_estimate() {
