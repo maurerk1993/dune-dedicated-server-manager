@@ -39,18 +39,14 @@ import {
 import {
   isDirectorReadyPhase,
   phaseTone,
-  remoteServerActionRequest,
   remoteServerDefaultUser,
 } from "../../utils/remote-server";
 import Metric from "../ui/Metric";
 import BattlegroupControl from "./BattlegroupControl";
 import DashboardMaps from "./DashboardMaps";
 import DashboardInsights from "./DashboardInsights";
-import { CAPACITY_TTL, fit, gib, headroom, mapRows } from "../../utils/dashboard-maps";
-import { checkCapacity } from "../../services/tauri";
-
-import { recordSnapshot } from "../../utils/dashboard-history";
-import type { Capacity } from "../../types/server";
+import { fit, gib, mapRows } from "../../utils/dashboard-maps";
+import { useMapCapacity } from "../../hooks/useMapCapacity";
 import ServerTunnelControls from "./ServerTunnelControls";
 import CustomTunnelControls from "./CustomTunnelControls";
 import ManagementServiceCard from "../management/ManagementServiceCard";
@@ -59,7 +55,6 @@ import type { LogRow } from "../../types/log";
 
 import ServerServiceGrid from "./ServerServiceGrid";
 
-const capacityCache = new Map<string, Capacity>();
 
 export type ServerDashboardProps = {
   now?: number;
@@ -120,35 +115,14 @@ export default function ServerDashboard({
   const metrics = status?.hostMetrics;
   const [selected, select] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [check, setCheck] = useState<Capacity | undefined>(() => capacityCache.get(server.id));
-  const [checking, setChecking] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const fresh =
-    check && now - check.checkedAt < CAPACITY_TTL && actionableStatus && !failed ? check : undefined;
-  const available = headroom(fresh);
+  const {fresh,available,failed,checking,disabled,measure}=useMapCapacity(server,actionableStatus,now,busyLabel);
   const maps = mapRows(status, fresh);
   const occupied = maps.filter((m) => !!m.online).length;
-  const running = maps.filter((m) => m.state.startsWith("Running") || m.state === "Playing").length;
+  const running = maps.filter((m) => m.running).length;
   const reported = maps.filter((m) => m.state !== "Stopped" || !!m.online);
   const known = reported.filter((m) => m.online != null);
   const players = known.reduce((sum, m) => sum + (m.online ?? 0), 0);
   const blocked = maps.filter((m) => m.urgent);
-  async function measure() {
-    if (checking || !actionableStatus || busyLabel) return;
-    setChecking(true);
-    try {
-      const result = await checkCapacity(remoteServerActionRequest(server));
-      capacityCache.set(server.id, result);
-      setCheck(result);
-      setFailed(false);
-      if (result.reserved != null) recordSnapshot(server.id, actionableStatus, result);
-    } catch {
-      capacityCache.delete(server.id);
-      setFailed(true);
-    } finally {
-      setChecking(false);
-    }
-  }
   const services = summarizeServices(components);
   const memoryPercent = metrics ? usagePercent(metrics.memoryUsedBytes, metrics.memoryTotalBytes) : null;
   const diskPercent = metrics ? usagePercent(metrics.diskUsedBytes, metrics.diskTotalBytes) : null;
@@ -265,12 +239,7 @@ export default function ServerDashboard({
               </strong>
               <button
                 className="dusk-link"
-                disabled={
-                  !!busyLabel ||
-                  !actionableStatus ||
-                  checking ||
-                  (!!check && now - check.checkedAt < 30000)
-                }
+                disabled={disabled}
                 onClick={measure}
                 title="One read-only check of node memory, pod requests and map queues. No automatic polling."
               >

@@ -16,7 +16,7 @@ pub struct ComponentSnapshot {
     pub maps: Vec<MapFact>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MapFact {
     reporter: Option<String>,
@@ -32,6 +32,17 @@ pub struct MapFact {
     queued: Option<u64>,
     actual: Option<u64>,
     assigned: bool,
+    in_transit: Option<u64>,
+    in_grace_period: Option<u64>,
+    mode: Option<&'static str>,
+    memory_bytes: Option<u64>,
+    limit_bytes: Option<u64>,
+    scheduled_at: Option<String>,
+    ready_at: Option<String>,
+    issue: Option<&'static str>,
+    exit_reason: Option<&'static str>,
+    exit_at: Option<String>,
+    exit_code: Option<i64>,
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -95,7 +106,117 @@ fn request(spec: &Value) -> Option<u64> {
     (total > 0).then_some(total)
 }
 
-pub fn map_snapshot(pods: &Value, resources: &Value) -> Vec<MapFact> {
+fn belongs(value: &Value, set: &Value) -> bool {
+    let Some(uid) = set["metadata"]["uid"].as_str().filter(|u| !u.is_empty()) else {
+        return false;
+    };
+    list(&value["metadata"]["ownerReferences"])
+        .iter()
+        .any(|o| o["kind"] == "ServerSet" && o["uid"] == uid)
+}
+fn single<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let first = values.next()?;
+    values.next().is_none().then_some(first)
+}
+fn number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+fn mode(set: &Value) -> Option<&'static str> {
+    match (
+        set["spec"]["dedicatedScaling"].as_bool(),
+        set["spec"]["replicas"].as_u64(),
+    ) {
+        (Some(true), _) => Some("On demand"),
+        (Some(false), Some(0)) => Some("Disabled"),
+        (Some(false), Some(_)) => Some("Always running"),
+        _ => None,
+    }
+}
+fn scale_part(set: &Value, extra: &Value) -> Option<u64> {
+    // Never distribute one scale target over multiple instances by position.
+    if set["status"]["targetReplicas"].as_u64() != Some(1) {
+        return None;
+    }
+    let scale = single(
+        list(&extra["items"])
+            .iter()
+            .filter(|s| s["kind"] == "ServerSetScale" && belongs(s, set)),
+    )?;
+    if scale["spec"]["replicas"].as_u64() != Some(1) {
+        return None;
+    }
+    number(single(list(&scale["spec"]["partitions"]).iter())?)
+}
+fn moment(v: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(v.as_str()?).ok()
+}
+fn pod_usage(metrics: &Value, pod: &Value) -> Option<u64> {
+    let m = single(
+        list(&metrics["items"])
+            .iter()
+            .filter(|v| v["metadata"]["name"] == pod["metadata"]["name"]),
+    )?;
+    let measured = moment(&m["timestamp"])?;
+    let age = chrono::Utc::now()
+        .signed_duration_since(measured)
+        .num_seconds();
+    if !(-30..=180).contains(&age) || measured < moment(&pod["metadata"]["creationTimestamp"])? {
+        return None;
+    }
+    let containers = list(&pod["spec"]["containers"]);
+    if containers.is_empty() {
+        return None;
+    }
+    containers.iter().try_fold(0u64, |sum, c| {
+        let sample = single(
+            list(&m["containers"])
+                .iter()
+                .filter(|s| s["name"] == c["name"]),
+        )?;
+        sum.checked_add(bytes(sample["usage"]["memory"].as_str()?)?)
+    })
+}
+fn pod_limit(spec: &Value) -> Option<u64> {
+    if let Some(v) = spec.pointer("/resources/limits/memory") {
+        return bytes(v.as_str()?);
+    }
+    let containers = spec["containers"].as_array()?;
+    let total = containers.iter().try_fold(0u64, |sum, c| {
+        sum.checked_add(bytes(c["resources"]["limits"]["memory"].as_str()?)?)
+    })?;
+    (total > 0).then_some(total)
+}
+fn demand(extra: &Value) -> Vec<MapFact> {
+    let Some(d) = single(list(&extra["items"]).iter().filter(|r| {
+        r["kind"] == "BattleGroupDirectorStats" || r["kind"] == "BattlegroupDirectorStats"
+    })) else {
+        return vec![];
+    };
+    d["status"]["serverStates"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(partition, state)| {
+            let online = &state["players"]["online"];
+            Some(MapFact {
+                partition: Some(partition.parse().ok()?),
+                phase: "Demand".into(),
+                queued: online["inQueue"].as_u64(),
+                actual: online["actual"].as_u64(),
+                in_transit: online["inTransit"].as_u64(),
+                in_grace_period: online["inGracePeriod"].as_u64(),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+pub fn map_snapshot(
+    pods: &Value,
+    resources: &Value,
+    extra: &Value,
+    metrics: &Value,
+) -> Vec<MapFact> {
     let items = list(&resources["items"]);
     let sets: Vec<_> = items.iter().filter(|i| i["kind"] == "ServerSet").collect();
     let mut out = Vec::new();
@@ -104,11 +225,7 @@ pub fn map_snapshot(pods: &Value, resources: &Value) -> Vec<MapFact> {
         let Some(name) = meta["name"].as_str() else {
             continue;
         };
-        let set = sets.iter().copied().find(|s| {
-            list(&meta["ownerReferences"]).iter().any(|o| {
-                o["kind"] == "ServerSet" && o["uid"].is_string() && o["uid"] == s["metadata"]["uid"]
-            })
-        });
+        let set = single(sets.iter().copied().filter(|s| belongs(pod, s)));
         // Match an exact server-set member when the pod is owned indirectly.
         let member = |s: &&Value| {
             list(&s["status"]["pods"]).iter().any(|p| {
@@ -128,16 +245,31 @@ pub fn map_snapshot(pods: &Value, resources: &Value) -> Vec<MapFact> {
             })
         });
         let map = set.and_then(|s| text(&s["spec"]["map"]));
-        let partition = record.and_then(|p| {
-            p["partitionIndex"]
-                .as_u64()
-                .or_else(|| p["partition"].as_u64())
-        });
+        let partition = record
+            .and_then(|p| number(&p["partitionIndex"]).or_else(|| number(&p["partition"])))
+            .or_else(|| {
+                let set = set?;
+                let one = single(list(&pods["items"]).iter().filter(|p| {
+                    belongs(p, set)
+                        && p["metadata"]["deletionTimestamp"].is_null()
+                        && !matches!(p["status"]["phase"].as_str(), Some("Succeeded" | "Failed"))
+                }))?;
+                if one["metadata"]["name"] != name {
+                    return None;
+                }
+                scale_part(set, extra).or_else(|| {
+                    let member = single(list(&set["status"]["pods"]).iter())?;
+                    if !member["name"].is_null() || !member["podName"].is_null() {
+                        return None;
+                    }
+                    number(&member["partitionIndex"]).filter(|id| *id > 0)
+                })
+            });
         let status = &pod["status"];
         let containers = list(&status["containerStatuses"]);
         let game = containers
             .iter()
-            .find(|c| c["name"] == "seabass-server")
+            .find(|c| c["name"] == "seabass-server" || c["name"] == "server")
             .or_else(|| {
                 if containers.len() == 1 {
                     containers.first()
@@ -174,7 +306,55 @@ pub fn map_snapshot(pods: &Value, resources: &Value) -> Vec<MapFact> {
                         .as_str()
                         .is_some_and(|s| s.to_ascii_lowercase().contains("insufficient memory"))
             });
+        let condition = |k: &str| {
+            list(&status["conditions"])
+                .iter()
+                .find(|c| c["type"] == k && c["status"] == "True")
+                .and_then(|c| text(&c["lastTransitionTime"]))
+        };
+        let issue = match game.and_then(|c| c.pointer("/state/waiting/reason")?.as_str()) {
+            Some("CrashLoopBackOff") => Some("Game process repeatedly exited"),
+            Some("ImagePullBackOff" | "ErrImagePull") => Some("Container image download failed"),
+            Some("CreateContainerConfigError") => Some("Container configuration error"),
+            _ if memory_blocked => Some("Insufficient memory"),
+            _ if !assigned
+                && phase == "Pending"
+                && list(&status["conditions"]).iter().any(|c| {
+                    c["type"] == "PodScheduled"
+                        && c["status"] == "False"
+                        && c["reason"] == "Unschedulable"
+                }) =>
+            {
+                Some("No eligible node reported")
+            }
+            _ => None,
+        };
+        let exit = game.and_then(|g| {
+            g.pointer("/state/terminated")
+                .or_else(|| g.pointer("/lastState/terminated"))
+        });
+        let exit_code = exit.and_then(|v| v["exitCode"].as_i64());
+        let exit_reason = exit.map(|e| match e["reason"].as_str() {
+            Some("OOMKilled") => "Out of memory",
+            Some("Completed") if exit_code == Some(0) => "Clean exit",
+            Some("Error") => "Process error",
+            _ if exit_code.is_some_and(|c| c != 0) => "Non-zero exit",
+            _ => "Cause unknown",
+        });
         out.push(MapFact {
+            mode: set.and_then(mode),
+            memory_bytes: if phase == "Running" {
+                pod_usage(metrics, pod)
+            } else {
+                None
+            },
+            limit_bytes: pod_limit(&pod["spec"]),
+            scheduled_at: condition("PodScheduled"),
+            ready_at: condition("Ready"),
+            issue,
+            exit_code,
+            exit_reason,
+            exit_at: exit.and_then(|v| text(&v["finishedAt"])),
             reporter: Some(name.to_owned()),
             partition,
             label: map.as_ref().map(|m| friendly_map_name(m, name)),
@@ -186,8 +366,7 @@ pub fn map_snapshot(pods: &Value, resources: &Value) -> Vec<MapFact> {
             created_at: text(&meta["creationTimestamp"]),
             started_at: game.and_then(|c| text(&c["state"]["running"]["startedAt"])),
             restarts: game.and_then(|c| c["restartCount"].as_u64()),
-            queued: None,
-            actual: None,
+            ..Default::default()
         });
     }
     for set in sets {
@@ -195,59 +374,40 @@ pub fn map_snapshot(pods: &Value, resources: &Value) -> Vec<MapFact> {
             continue;
         };
         let status = &set["status"];
-        if status["phase"] != "Stopped"
-            || status["targetReplicas"].as_u64() != Some(0)
-            || !list(&status["pods"]).is_empty()
-        {
+        let stopped = status["phase"] == "Stopped"
+            && status["targetReplicas"].as_u64() == Some(0)
+            && list(&status["pods"]).is_empty();
+        let early = !stopped
+            && status["targetReplicas"].as_u64() == Some(1)
+            && !list(&pods["items"]).iter().any(|p| belongs(p, set));
+        if !stopped && !early {
             continue;
         }
         out.push(MapFact {
-            label: Some(friendly_map_name(
-                &map,
-                set["metadata"]["name"].as_str().unwrap_or(""),
-            )),
+            label: Some(friendly_map_name(&map, "")),
             map: Some(map),
-            phase: "Stopped".into(),
-            reporter: None,
-            partition: None,
-            request_bytes: request(&set["spec"]["template"]["spec"])
+            mode: mode(set),
+            partition: if early { scale_part(set, extra) } else { None },
+            phase: if stopped {
+                "Stopped"
+            } else if status["phase"] == "Failed" {
+                "Failed"
+            } else {
+                "Pending"
+            }
+            .into(),
+            limit_bytes: set["spec"]["resources"]["limits"]["memory"]
+                .as_str()
+                .and_then(bytes),
+            request_bytes: set["spec"]["resources"]["requests"]["memory"]
+                .as_str()
+                .and_then(bytes)
+                .or_else(|| request(&set["spec"]["template"]["spec"]))
                 .or_else(|| request(&set["spec"]["podTemplate"]["spec"])),
-            actual: None,
-            queued: None,
-            assigned: false,
-            memory_blocked: false,
-            created_at: None,
-            started_at: None,
-            restarts: None,
+            ..Default::default()
         });
     }
-    for resource in items {
-        for (partition, state) in resource["status"]["serverStates"]
-            .as_object()
-            .into_iter()
-            .flatten()
-        {
-            let Some(partition) = partition.parse().ok() else {
-                continue;
-            };
-            let online = &state["players"]["online"];
-            out.push(MapFact {
-                partition: Some(partition),
-                queued: online["inQueue"].as_u64(),
-                actual: online["actual"].as_u64(),
-                phase: "Demand".into(),
-                reporter: None,
-                map: None,
-                label: None,
-                assigned: false,
-                memory_blocked: false,
-                request_bytes: None,
-                created_at: None,
-                started_at: None,
-                restarts: None,
-            });
-        }
-    }
+    out.extend(demand(extra));
     out
 }
 
@@ -330,7 +490,7 @@ pub async fn dashboard_capacity(request: RemoteServerActionRequest) -> Result<Ca
         let script = format!(
             "timeout 8 sudo -n kubectl get nodes,pods -A --request-timeout=4s -o go-template={} 2>/dev/null || true\n\
              printf '\\n'\n\
-             timeout 5 sudo -n kubectl get battlegroupstats -n {} --request-timeout=3s -o go-template={} 2>/dev/null || true",
+             timeout 5 sudo -n kubectl get battlegroupdirectorstats -n {} --request-timeout=3s -o go-template={} 2>/dev/null || true",
             sh_single_quoted(CAPACITY), sh_single_quoted(&request.namespace), sh_single_quoted(QUEUE)
         );
         let raw = runner.run_script(&script).map_err(|_| "Could not read scheduling data.".to_owned())?;
@@ -367,6 +527,54 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn matches_early_queue_by_owner_not_by_scale_name() {
+        let mut extra = json!({"items":[
+            {"kind":"ServerSetScale","metadata":{"name":"scale","ownerReferences":[{"kind":"ServerSet","uid":"owner"}]},"spec":{"replicas":1,"partitions":[71]}},
+            {"kind":"BattleGroupDirectorStats","status":{"serverStates":{"71":{"players":{"online":{"actual":0,"inTransit":2,"inQueue":1,"inGracePeriod":3}}}}}}
+        ]});
+        let mut sets = json!({"items":[{"kind":"ServerSet","metadata":{"uid":"owner"},"spec":{"map":"CB_Dungeon_ThePit","dedicatedScaling":true,"resources":{"limits":{"memory":"3Gi"}}},"status":{"phase":"Initializing","pods":[{"partitionIndex":0}],"targetReplicas":1}}]});
+        let data = map_snapshot(&Value::Null, &sets, &extra, &Value::Null);
+        assert_eq!(data[0].phase, "Pending");
+        assert_eq!(data[0].label.as_deref(), Some("The Pit"));
+        assert_eq!(data[0].partition, Some(71));
+        assert_eq!(data[0].mode, Some("On demand"));
+        assert_eq!(data[0].request_bytes, None);
+        assert_eq!(data[0].limit_bytes, Some(3 << 30));
+        assert_eq!(
+            (
+                data[1].actual,
+                data[1].queued,
+                data[1].in_transit,
+                data[1].in_grace_period
+            ),
+            (Some(0), Some(1), Some(2), Some(3))
+        );
+        extra["items"][0]["spec"]["partitions"] = json!([71, 72]);
+        assert!(scale_part(&sets["items"][0], &extra).is_none());
+        extra["items"][0]["spec"]["partitions"] = json!([71]);
+        sets["items"][0]["metadata"]["uid"] = json!("replacement");
+        assert!(scale_part(&sets["items"][0], &extra).is_none());
+    }
+    #[test]
+    fn per_process_metrics_and_termination_are_distinct() {
+        let pods = json!({"items":[{"metadata":{"name":"fixture","creationTimestamp":"2025-01-01T00:00:00Z"},"spec":{"containers":[{"name":"server","resources":{"requests":{"memory":"2Gi"},"limits":{"memory":"4Gi"}}}]},"status":{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True","lastTransitionTime":"2025-01-01T00:01:00Z"}],"containerStatuses":[{"name":"server","restartCount":1,"lastState":{"terminated":{"reason":"Completed","exitCode":0}}}]}}]});
+        let mut metrics = json!({"items":[{"metadata":{"name":"fixture"},"timestamp":chrono::Utc::now().to_rfc3339(),"containers":[{"name":"server","usage":{"memory":"512Mi"}}]}]});
+        let m = &map_snapshot(&pods, &Value::Null, &Value::Null, &metrics)[0];
+        assert_eq!(
+            (m.memory_bytes, m.request_bytes, m.limit_bytes),
+            (Some(512 << 20), Some(2 << 30), Some(4 << 30))
+        );
+        assert_eq!(m.exit_reason, Some("Clean exit"));
+        assert!(m.scheduled_at.is_some());
+        metrics["items"][0]["timestamp"] = json!("2024-12-31T23:00:00Z");
+        let mut changed = pods.clone();
+        changed["items"][0]["status"]["containerStatuses"][0]["lastState"]["terminated"] =
+            json!({"reason":"OOMKilled","exitCode":137});
+        let m = &map_snapshot(&changed, &Value::Null, &Value::Null, &metrics)[0];
+        assert_eq!(m.exit_reason, Some("Out of memory"));
+        assert_eq!(m.memory_bytes, None);
+    }
+    #[test]
     fn missing_capacity_does_not_invent_or_erase_queue_data() {
         let reading = parse_capacity("Q 44 0 1\nDONE");
         assert_eq!(reading.demand[&44], (Some(0), Some(1)));
@@ -398,13 +606,16 @@ mod tests {
         "spec":{"containers":[{"resources":{"requests":{"memory":"14Gi"}}}]},
         "status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable","message":"0/1 nodes: Insufficient memory"}]}}]});
         let sets = json!({"items":[{"kind":"ServerSet","metadata":{"uid":"s"},"spec":{"map":"PolarCap_1"},"status":{"pods":[{"name":"test","partitionIndex":44}]}}]});
-        let first = map_snapshot(&pods, &sets);
+        let first = map_snapshot(&pods, &sets, &Value::Null, &Value::Null);
         assert!(first[0].memory_blocked);
         assert_eq!(first[0].partition, Some(44));
         assert_eq!(first[0].request_bytes, Some(14 << 30));
         pods["items"][0]["spec"]["nodeName"] = json!("test");
-        assert!(!map_snapshot(&pods, &sets)[0].memory_blocked);
+        assert!(!map_snapshot(&pods, &sets, &Value::Null, &Value::Null)[0].memory_blocked);
         pods["items"][0]["status"]["phase"] = json!("Succeeded");
-        assert_eq!(map_snapshot(&pods, &sets)[0].phase, "Stopped");
+        assert_eq!(
+            map_snapshot(&pods, &sets, &Value::Null, &Value::Null)[0].phase,
+            "Stopped"
+        );
     }
 }

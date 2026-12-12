@@ -19,6 +19,8 @@ import type {
 import { errorMessage } from "../utils/errors";
 import { withTimeout } from "../utils/async";
 import { recordSnapshot, forgetSamples } from "../utils/dashboard-history";
+import { mapRows } from "../utils/dashboard-maps";
+import { forgetMaps, interruptMaps, observeMaps } from "../utils/map-observations";
 import { log } from "../utils/logging";
 import {
   omitKey,
@@ -103,6 +105,7 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
       );
       if (!isCurrentServerOperation(server.id, operationId)) return;
       recordSnapshot(liveServer.id, status);
+      observeMaps(liveServer.id, mapRows(status), Date.parse(status.collectedAt));
       setRemoteServers((servers) => persistRemoteServers(upsertRemoteServer(servers, liveServer)));
       setRemoteServerStatuses((statuses) => ({ ...statuses, [liveServer.id]: status }));
       setRemoteServerComponents((current) => ({ ...current, [liveServer.id]: components }));
@@ -126,6 +129,7 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
     } catch (err) {
       if (!isCurrentServerOperation(server.id, operationId)) return;
       const message = errorMessage(err);
+      interruptMaps(server.id);
       setRemoteComponentLogs((logs) => omitPrefix(logs, `${server.id}:`));
       setRemoteServerStatusErrors((errors) => ({ ...errors, [server.id]: message }));
       appendLogRow(log.warn("remote.status", message, server.id));
@@ -147,6 +151,7 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
       restart: ["Restarting battlegroup", "Restarting"],
     };
     const [busyText, verb] = verbs[action];
+    interruptMaps(server.id);
     setRemoteServerBusy((busy) => ({ ...busy, [server.id]: busyText }));
     appendLogRow(log.info("bg", `${verb} remote battlegroup.`, server.id));
     try {
@@ -217,6 +222,7 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
 
   const clearStatusForServer = (serverId: string) => {
     forgetSamples(serverId);
+    forgetMaps(serverId);
     activeOperationIdsRef.current.delete(serverId);
     setRemoteServerStatuses((statuses) => omitKey(statuses, serverId));
     setRemoteServerComponents((components) => omitKey(components, serverId));

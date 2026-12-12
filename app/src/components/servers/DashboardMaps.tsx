@@ -25,7 +25,7 @@ import { formatDuration } from "../../utils/dashboard";
 import { formatMapPhase } from "../../utils/map-status";
 import type { Capacity } from "../../types/server";
 
-function MapMark({ name }: { name: string }) {
+export function MapMark({ name }: { name: string }) {
   const Icon = /desert/i.test(name)
     ? SunIcon
     : /overmap/i.test(name)

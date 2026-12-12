@@ -70,6 +70,17 @@ export type MapFact = {
   phase: string;
   memoryBlocked?: boolean;
   assigned?: boolean;
+  inTransit?: number | null;
+  inGracePeriod?: number | null;
+  mode?: "Always running" | "On demand" | "Disabled" | null;
+  memoryBytes?: number | null;
+  limitBytes?: number | null;
+  scheduledAt?: string | null;
+  readyAt?: string | null;
+  issue?: string | null;
+  exitReason?: string | null;
+  exitAt?: string | null;
+  exitCode?: number | null;
   requestBytes?: number | null;
   createdAt?: string | null;
   startedAt?: string | null;
