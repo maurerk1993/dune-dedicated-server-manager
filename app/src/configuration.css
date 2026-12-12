@@ -1,0 +1,157 @@
+.dm-main.cfg {
+  --dm-panel: clamp(310px, 27cqw, 376px);
+  --dm-row: 52px;
+  & .cfg-head,
+  & .dm-rowhead,
+  & .dm-alert {
+    flex-wrap: wrap;
+  }
+  & .cfg-head {
+    margin-bottom: 12px;
+  }
+  & .cfg-head h2 {
+    font-size: 20px;
+  }
+  & .cfg-head .grace {
+    margin-right: auto;
+    font-size: 12px;
+  }
+  & .cfg-head button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  & .cfg-search,
+  & select,
+  & input {
+    color: inherit;
+    font: inherit;
+    min-width: 0;
+  }
+  & .cfg-search,
+  & select {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #222326;
+    border: 1px solid #3b3c3e;
+    border-radius: 6px;
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  & .cfg-search {
+    margin-left: auto;
+    flex: 1 1 148px;
+    max-width: 340px;
+    background: #151618;
+    color: var(--mut);
+  }
+  & .cfg-search:focus-within {
+    outline: 2px solid var(--g);
+  }
+  & input {
+    border: 0;
+    background: none;
+    outline: none;
+    width: 100%;
+    color: #f1ece5;
+  }
+  & input::placeholder {
+    color: var(--mut);
+  }
+  & .dm-switch button[aria-pressed="true"] {
+    color: var(--g);
+    background: #403225;
+  }
+  & tr > :is(td, th) {
+    text-align: left;
+  }
+  & tr > :first-child {
+    width: 40%;
+  }
+  & td:first-child small {
+    display: block;
+    margin-top: 2px;
+    font-weight: 400;
+  }
+  & td:first-child button {
+    padding-block: 5px;
+  }
+  & tr.dm-selected:hover {
+    background: #352a1f;
+  }
+  & .dm-badge {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  & code {
+    font: 12px/1.4 var(--font-mono, monospace);
+    color: #e2d3c7;
+  }
+  & .dm-title p {
+    margin: 10px 0 0;
+    color: #cdc8c4;
+  }
+  & .dm-detail {
+    border-top: 1px solid var(--line);
+  }
+  & .dm-pair span {
+    flex-shrink: 1;
+  }
+  & .cfg-sources {
+    font-size: 12px;
+    color: var(--mut);
+    margin: 0 0 12px;
+    line-height: 1.7;
+  }
+  & .cfg-notice {
+    padding: 12px;
+    border-radius: 6px;
+    background: #23303c;
+    color: #a9cff5;
+    margin: 0 0 14px;
+  }
+  & .cfg-notice.warn {
+    background: #372b1f;
+    color: var(--g);
+  }
+  & .cfg-notice p {
+    font-size: 12px;
+    color: #ded6cf;
+    margin: 6px 0 0;
+  }
+  @container dm-t (max-width:580px) {
+    & tr > :nth-child(3),
+    & tr > :last-child,
+    & .dusk-mark {
+      display: none;
+    }
+    & tr > :nth-child(4) {
+      display: table-cell;
+    }
+    & .dm-rowhead {
+      padding: 10px;
+    }
+    & .cfg-search {
+      max-width: none;
+    }
+    & .dm-switch {
+      width: 100%;
+    }
+    & .dm-switch button {
+      flex: auto;
+    }
+  }
+  @container mapview (min-width:821px) {
+    & aside {
+      position: sticky;
+      top: 0;
+    }
+  }
+  @container mapview (max-width:820px) {
+    & aside {
+      grid-row: 1;
+    }
+  }
+}
