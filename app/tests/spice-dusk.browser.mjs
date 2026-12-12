@@ -44,7 +44,14 @@ try {
       memoryBlocked: !i,
       assigned: !!i,
       requestBytes: request * Gi,
-      createdAt: ago(i === 2 ? 14 : time),
+      limitBytes: request * Gi,
+      memoryBytes: i ? [0, 10.2, 1.4, 9.5, 1.3, 2.1][i] * Gi : null,
+      mode: [1, 4].includes(i) ? "Always running" : "On demand",
+      scheduledAt: i ? ago(time + 0.25) : null,
+      readyAt: i ? ago(time - 0.75) : null,
+      exitReason: i === 2 ? "Clean exit" : null,
+      exitCode: i === 2 ? 0 : null,
+      createdAt: ago(i === 2 ? 14 : time + 0.5),
       startedAt: i ? ago(time) : null,
       restarts: i === 2 ? 1 : 0,
     }));
@@ -55,6 +62,16 @@ try {
       "Social Hub",
     ])
       maps.push({ phase: "Stopped", label: map, map, requestBytes: 4 * Gi });
+    for (const [, id, actual] of rows) {
+      maps.push({
+        phase: "Demand",
+        partition: id,
+        actual,
+        queued: id === 44 ? 1 : 0,
+        inTransit: id === 8 ? 1 : 0,
+        inGracePeriod: id === 3 ? 1 : 0,
+      });
+    }
     const components = [
       "Database",
       "Database utilities",
@@ -113,6 +130,7 @@ try {
                   rawMap: map,
                   partitionIndex: id,
                   serverName: "demo-" + id,
+                  simulationFps: i ? 30 : null,
                   phase: i ? "Running" : "Pending",
                   players: String(players),
                   ready: String(!!i),
@@ -204,6 +222,52 @@ try {
     await fit(width > 900 ? 5 : 2);
   }
   await page.setViewportSize({ width: 1366, height: 768 });
+  const openMaps = async () => page.getByRole("tab", { name: "Maps", exact: true }).click();
+  await openMaps();
+  const table = page.getByRole("table", { name: "Map instances" });
+  await table.waitFor();
+  const layout = async () => {
+    assert.deepEqual(
+      await page
+        .locator(
+          ".dm-main, .dm-box, .dm-grid, .dm-counters, .dm-menu, .dm-switch, .dm-rowhead, .dm-alert",
+        )
+        .evaluateAll((ns) =>
+          ns
+            .filter((n) => n.scrollWidth > n.clientWidth + 2)
+            .map((n) => [n.className, n.scrollWidth, n.clientWidth]),
+        ),
+      [],
+    );
+  };
+  await layout();
+  await screenshot("maps-desktop");
+  assert.equal(await table.locator("tbody tr").count(), 6);
+  await page.getByRole("button", { name: "See why" }).click();
+  const info = page.getByRole("complementary", { name: "Map details" });
+  await info.getByText(/1.56 GiB/).waitFor();
+  await screenshot("maps-detail");
+  await info.getByText("Resources", { exact: true }).click();
+  await info.getByText("Configured limit").waitFor();
+  assert.equal(await info.getByRole("button", { name: "Recheck capacity" }).isDisabled(), true);
+  await table.getByRole("button", { name: /Deep Desert/ }).click();
+  await info.getByText("Lifecycle", { exact: true }).click();
+  await info.getByText("Process started", { exact: true }).waitFor();
+  await screenshot("maps-launch");
+  await table.getByRole("button", { name: /The Pit/ }).click();
+  await info.getByText("History", { exact: true }).click();
+  await info.getByText(/Clean exit/).waitFor();
+  await page.getByRole("button", { name: /^All 10/ }).click();
+  assert.equal(await table.locator("tbody tr").count(), 10);
+  await table.getByRole("button", { name: /Testing Station No/ }).click();
+  for (const width of [1440, 1152, 1024, 900, 767, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await layout();
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.getByRole("button", { name: "Close map details" }).click();
+  assert.equal(await page.evaluate(() => calls.filter((c) => c === "dashboard_capacity").length), 1);
+  await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await page.evaluate(() => (window.fail = true));
   await page.getByText("Refresh", { exact: true }).first().click();
   await page.getByText(/latest refresh failed/i).waitFor();
@@ -222,6 +286,9 @@ try {
     ),
     [],
   );
+  await openMaps();
+  await page.getByText("Refresh failed.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Stop BattleGroup" }).isDisabled(), true);
   assert.deepEqual(errors, []);
   console.log(
     "PASS: real dashboard shell, guarded one-shot diagnostics, map inspection, row budgets, narrow layouts, schedule, stale controls, no server actions",

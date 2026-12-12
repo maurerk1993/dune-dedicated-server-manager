@@ -535,6 +535,17 @@ pub fn read_remote_server_components(
         ),
         "remote server resources",
     )?;
+    // Optional, namespace-scoped counts. Never turn a missing CRD/permission into
+    // a failed server refresh, or query each map separately.
+    let director = runner
+        .run_json(
+            &format!(
+                "timeout 6 sudo -n kubectl get battlegroupdirectorstats,serversetscales -n {} --request-timeout=4s -o json",
+                sh_single_quoted(namespace)
+            ),
+            "map occupancy",
+        )
+        .unwrap_or(Value::Null);
     let pod_metrics = runner
         .run_json(
             &format!(
@@ -600,7 +611,7 @@ pub fn read_remote_server_components(
     ];
     components.extend(server_resource_components(&resources));
     Ok(ComponentSnapshot {
-        maps: map_snapshot(&pods, &resources),
+        maps: map_snapshot(&pods, &resources, &director, &pod_metrics),
         components: components
             .into_iter()
             .filter(|component| component.state != "Not present")

@@ -1,5 +1,19 @@
 pub fn friendly_map_name(map: &str, fallback_name: &str) -> String {
     let normalized = map.to_ascii_lowercase();
+    match normalized.as_str() {
+        "cb_dungeon_thepit" => return "The Pit".into(),
+        "cb_dungeon_oldcarthag" => return "Old Carthag".into(),
+        "cb_dungeon_thefacility" => return "The Facility".into(),
+        "cb_dungeon_hephaestus" => return "Hephaestus".into(),
+        "sh_arrakeen" => return "Arrakeen".into(),
+        "sh_harkovillage" => return "Harko Village".into(),
+        _ => {}
+    }
+    if let Some(id) = normalized.strip_prefix("cb_ecolab_bronze_green_") {
+        if let Ok(number) = id.parse::<u32>() {
+            return format!("Testing Station {number}");
+        }
+    }
     if normalized == "polarcap_1" {
         return "Polar Sink".to_string();
     }
@@ -19,7 +33,16 @@ pub fn friendly_map_name(map: &str, fallback_name: &str) -> String {
         return "Social Hub: Harko Village".to_string();
     }
     if !map.is_empty() {
-        return map.replace('_', " ");
+        let mut label = String::new();
+        let mut lower = false;
+        for ch in map.replace('_', " ").chars() {
+            if lower && ch.is_ascii_uppercase() {
+                label.push(' ');
+            }
+            label.push(ch);
+            lower = ch.is_ascii_lowercase();
+        }
+        return label;
     }
     "Game Server".to_string()
 }

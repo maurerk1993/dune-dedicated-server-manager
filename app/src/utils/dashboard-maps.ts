@@ -23,6 +23,9 @@ export type MapStatus =
   | "Waiting for memory"
   | "Pending"
   | "Playing"
+  | "Reconnect grace"
+  | "In transit"
+  | "Queued"
   | "Running · empty"
   | "Initializing"
   | "Stopping"
@@ -45,6 +48,7 @@ function classify(
   if (pod?.memoryBlocked && !pod.assigned && pod.phase === "Pending") return "Waiting for memory";
   if (/stopping|terminating|shutting.?down/i.test(phases)) return "Stopping";
   if (pod?.phase === "Pending" && !pod.assigned) return "Pending";
+  if (pod?.phase === "Pending" && pod.assigned) return "Initializing";
   if (!pod?.startedAt && /pending|unschedulable|waiting/i.test(phases)) return "Pending";
   if (
     pod?.phase === "Stopped" ||
@@ -62,7 +66,9 @@ function classify(
 }
 export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
   const facts = status?.mapFacts ?? [];
-  const pods = facts.filter((p) => p.reporter);
+  const pods = facts.filter(
+    (p) => p.reporter || (p.map && p.partition != null && p.phase !== "Stopped"),
+  );
   const used = new Set<MapFact>();
   const rows = status?.battlegroup.serverStats ?? [];
   const result = rows.map((row, index) => {
@@ -70,15 +76,56 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
     const pod = row.serverName ? pods.find((p) => p.reporter === row.serverName) : undefined;
     const candidates =
       id == null ? [] : pods.filter((p) => p.partition === id && (!p.map || p.map === row.rawMap));
-    const match = pod ?? (!row.serverName && candidates.length === 1 ? candidates[0] : undefined);
+    // A starting operator row may only have a placeholder ordinal. Prefer the
+    // single scaling target for that map, never a positional or fuzzy match.
+    const early =
+      !row.serverName &&
+      row.rawMap &&
+      !confirmed(row.ready) &&
+      (id == null || id === 0) &&
+      rows.filter((r) => r.rawMap === row.rawMap).length === 1
+        ? pods.filter(
+            (p) =>
+              p.map === row.rawMap && p.partition != null && p.partition > 0 && p.phase !== "Stopped",
+          )
+        : [];
+    const match =
+      pod ??
+      (!row.serverName && candidates.length === 1
+        ? candidates[0]
+        : early.length === 1
+          ? early[0]
+          : undefined);
     if (match) used.add(match);
-    return build(row, match, "map:" + (id ?? (row.serverName || row.map + index)));
+    const part = match?.partition ?? id;
+    const effective =
+      part != null && part !== id
+        ? {
+            ...row,
+            partitionIndex: part,
+            map: (match?.label || row.map.replace(/ #\d+$/, "")) + " #" + part,
+          }
+        : row;
+    const unique = part != null && part > 0;
+    return build(
+      effective,
+      match,
+      unique ? "map:" + part : "report:" + (row.serverName || row.map + index),
+    );
   });
   for (const fact of facts) {
     if (!fact.map || used.has(fact) || fact.phase === "Demand") continue;
-    if (!fact.reporter && result.some((r) => r.row.rawMap === fact.map)) continue;
+    if (
+      !fact.reporter &&
+      result.some(
+        (r) =>
+          r.row.rawMap === fact.map &&
+          (fact.phase === "Stopped" || r.row.partitionIndex === fact.partition),
+      )
+    )
+      continue;
     if (fact.reporter && fact.phase === "Stopped") continue;
-    if (fact.partition != null && rows.some((r) => r.partitionIndex === fact.partition)) continue;
+    if (fact.partition != null && result.some((r) => r.row.partitionIndex === fact.partition)) continue;
     const duplicate = result.filter((r) => r.row.rawMap === fact.map);
     if (
       duplicate.length &&
@@ -100,7 +147,7 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
           age: "",
         },
         fact,
-        "extra:" + (fact.reporter || fact.map),
+        fact.partition != null ? "map:" + fact.partition : "extra:" + (fact.reporter || fact.map),
       ),
     );
   }
@@ -116,7 +163,27 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
     const queue = demand?.queued ?? last?.[1] ?? null;
     const runtime = /^\d+$/.test(row.players.trim()) ? Number(row.players) : null;
     const online = demand?.actual ?? runtime;
-    const state = classify(row, pod, online, queue);
+    const transit = demand?.inTransit ?? null;
+    const grace = demand?.inGracePeriod ?? null;
+    const base = classify(row, pod, online, queue);
+    const state: MapStatus =
+      base === "Running · empty" || base === "Running"
+        ? grace
+          ? "Reconnect grace"
+          : transit
+            ? "In transit"
+            : queue
+              ? "Queued"
+              : base
+        : base;
+    const running = [
+      "Running",
+      "Running · empty",
+      "Playing",
+      "Reconnect grace",
+      "In transit",
+      "Queued",
+    ].includes(state);
     const waiting = state === "Pending" || state === "Waiting for memory";
     const urgent = state === "Failed" || state === "Waiting for memory";
     const priority = urgent
@@ -139,6 +206,11 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
       state,
       queue,
       online,
+      runtime,
+      directorOnline: demand?.actual,
+      transit,
+      grace,
+      running,
       urgent,
       waiting,
       priority,

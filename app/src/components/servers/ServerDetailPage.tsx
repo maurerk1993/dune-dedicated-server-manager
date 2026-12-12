@@ -268,6 +268,9 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
           </Tabs.Content>
           <Tabs.Content value="maps" className="server-detail-tab-content">
             <ServerMaps
+              key={server.id}
+              server={server}
+              now={now}
               status={status}
               statusError={statusError}
               busyLabel={busyLabel}
