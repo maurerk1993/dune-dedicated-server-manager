@@ -165,7 +165,8 @@ export function buildAttentionItems(
   if (statusError) {
     items.push({
       tone: "err",
-      message: `The latest refresh failed. Showing the last successful snapshot: ${statusError}`,
+      message: status ? "The latest refresh failed. Showing the last successful snapshot. Refresh before acting."
+        : "The latest refresh failed. Check the connection and retry.",
     });
   } else if (isSnapshotStale(status)) {
     items.push({

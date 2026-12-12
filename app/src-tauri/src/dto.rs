@@ -123,6 +123,8 @@ pub struct RemoteServerStatus {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteHostMetrics {
+    pub kernel: Option<String>,
+    pub memory_available_bytes: Option<u64>,
     pub memory_used_bytes: u64,
     pub memory_total_bytes: u64,
     pub swap_used_bytes: u64,

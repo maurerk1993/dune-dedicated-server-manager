@@ -17,11 +17,13 @@ test("deduplicates known sections, rejects unknown values and appends missing se
   assert.deepEqual(result, ["maps", "services", "overview", "control", "technical", "management", "connections"]);
 });
 
-test("maps can move above overview, and back below services without mutating input", () => {
+test("maps come first after the overview and existing custom layouts keep their order", () => {
   const original = [...DEFAULT_DASHBOARD_ORDER];
   const moved = moveDashboardSection(original, "maps", "overview", "before");
   assert.equal(moved[0], "maps");
-  assert.deepEqual(moveDashboardSection(moved, "maps", "services", "after"), original);
+  assert.deepEqual(moveDashboardSection(moved, "maps", "services", "before"), original);
+  const saved = ["overview", "services", "maps", ...original.slice(3)];
+  assert.deepEqual(readDashboardOrder({getItem: () => JSON.stringify(saved)}),saved);
   assert.deepEqual(original, [...DEFAULT_DASHBOARD_ORDER]);
 });
 

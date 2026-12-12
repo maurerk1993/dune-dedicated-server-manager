@@ -80,7 +80,7 @@ export function App() {
   return (
     <Theme
       appearance="dark"
-      accentColor="bronze"
+      accentColor="amber"
       grayColor="sand"
       radius="medium"
       scaling="100%"
@@ -88,6 +88,8 @@ export function App() {
     >
       <Flex direction="column" height="100vh" className="app-shell">
         <Header
+          showLogs={!logPanelCollapsed}
+          toggleLogs={()=>setLogPanelCollapsed(collapsed=>!collapsed)}
           activePage={activePage}
           servers={remoteServersHook.remoteServers}
           statuses={status.remoteServerStatuses}
@@ -102,7 +104,7 @@ export function App() {
           onCheckUpdate={updates.checkForAppUpdate}
           onOpenUpdate={() => updates.setUpdateDialogOpen(true)}
         />
-        <Flex className="content-shell" gap="3" p="4" pt="0" minHeight="0">
+        <Flex className="content-shell" minHeight="0">
           <Box className="main-pane">
             <AppErrorBoundary onError={(message) => appendLogRow(log.error("ui", message))}>
               {activePage.kind === "servers" || !activeServer ? (
@@ -162,7 +164,7 @@ export function App() {
               )}
             </AppErrorBoundary>
           </Box>
-          <LogWindow
+          {!logPanelCollapsed && <LogWindow
             rows={visibleLogRows}
             level={logLevelFilter}
             collapsed={logPanelCollapsed}
@@ -172,7 +174,7 @@ export function App() {
             onClear={clearLogRows}
             onToggleCollapsed={() => setLogPanelCollapsed((collapsed) => !collapsed)}
             onToggleScope={setScopeToActiveServer}
-          />
+          />}
         </Flex>
         <RemoteAttachDialog
           open={remoteServersHook.remoteAttachOpen}

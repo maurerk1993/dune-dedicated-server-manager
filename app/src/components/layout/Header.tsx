@@ -1,4 +1,5 @@
 import { Flex } from "@radix-ui/themes";
+import { ActivityLogIcon } from "@radix-ui/react-icons";
 
 import type { Update } from "../../services/updater";
 import type { RemoteServerRecord, RemoteServerStatus } from "../../types/server";
@@ -8,6 +9,8 @@ import TopNav from "./TopNav";
 import UpdateHeaderControl from "./UpdateHeaderControl";
 
 export type HeaderProps = {
+  showLogs: boolean;
+  toggleLogs: () => void;
   activePage: ActivePage;
   servers: RemoteServerRecord[];
   statuses: Record<string, RemoteServerStatus>;
@@ -24,6 +27,8 @@ export type HeaderProps = {
 };
 
 export default function Header({
+  showLogs,
+  toggleLogs,
   activePage,
   servers,
   statuses,
@@ -39,7 +44,7 @@ export default function Header({
   onOpenUpdate,
 }: HeaderProps) {
   return (
-    <Flex asChild align="center" justify="between" px="4" py="3" className="app-header">
+    <Flex asChild align="center" justify="between" px="4" py="1" className="app-header">
       <header>
         <Flex align="center" gap="4">
           <Flex align="center" gap="3">
@@ -48,7 +53,6 @@ export default function Header({
             </span>
             <Flex direction="column" gap="0">
               <span className="app-title">Dune Dedicated Server Manager</span>
-              <span className="app-title-sub">Operator console</span>
             </Flex>
           </Flex>
           <TopNav
@@ -62,13 +66,24 @@ export default function Header({
             onAddServer={onAddServer}
           />
         </Flex>
-        <UpdateHeaderControl
-          status={updateStatus}
-          update={update}
-          progress={updateProgress}
-          onCheck={onCheckUpdate}
-          onOpenUpdate={onOpenUpdate}
-        />
+        <Flex align="center" gap="3" className="dusk-tools">
+          <UpdateHeaderControl
+            status={updateStatus}
+            update={update}
+            progress={updateProgress}
+            onCheck={onCheckUpdate}
+            onOpenUpdate={onOpenUpdate}
+          />
+          <button
+            className="dusk-log"
+            aria-label="Activity log"
+            aria-pressed={showLogs}
+            onClick={toggleLogs}
+          >
+            <ActivityLogIcon />
+            <span>Activity log</span>
+          </button>
+        </Flex>
       </header>
     </Flex>
   );

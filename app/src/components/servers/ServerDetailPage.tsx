@@ -1,16 +1,30 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Box, Flex, Tabs, Text } from "@radix-ui/themes";
+import { Box, Flex, Tabs, Text, DropdownMenu } from "@radix-ui/themes";
+import {
+  DashboardIcon,
+  GlobeIcon,
+  CubeIcon,
+  PersonIcon,
+  GearIcon,
+  ArchiveIcon,
+  CalendarIcon,
+  UpdateIcon,
+  MixerHorizontalIcon,
+  ChevronDownIcon,
+  ClockIcon,
+} from "@radix-ui/react-icons";
+import { formatSnapshotAge } from "../../utils/dashboard";
 
-import type {
-  RemoteServerComponent,
-  RemoteServerRecord,
-  RemoteServerStatus,
-} from "../../types/server";
+import type { RemoteServerComponent, RemoteServerRecord, RemoteServerStatus } from "../../types/server";
 import type { LogRow } from "../../types/log";
-import type { CustomTunnelStartRequest, ServerTunnelStartRequest, ServerTunnelStatus } from "../../types/tunnel";
+import type {
+  CustomTunnelStartRequest,
+  ServerTunnelStartRequest,
+  ServerTunnelStatus,
+} from "../../types/tunnel";
 import type { ServerAutoRefreshInterval, ServerSubPage } from "../../types/ui";
 import { isManagementSubPage } from "../../types/ui";
-import { remoteServerDefaultUser, resolveServerStatus } from "../../utils/remote-server";
+import { resolveServerStatus } from "../../utils/remote-server";
 import ActionButton from "../ui/ActionButton";
 import StatusPill from "../ui/StatusPill";
 import ServerAutoRefreshControl from "./ServerAutoRefreshControl";
@@ -87,6 +101,11 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
     appendLogRow,
   } = props;
   const busy = !!busyLabel;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, []);
   const resolved = resolveServerStatus(statusError, status, busy, server);
 
   const management = useManagementStatus(server, appendLogRow);
@@ -113,25 +132,23 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
   }, [managementReady, sub, onSubChange]);
 
   return (
-    <Box className="pane page-pane">
-      <Flex direction="column" gap="4" height="100%" minHeight="0" p="4">
+    <Box className="pane page-pane dusk-page">
+      <Flex direction="column" height="100%" minHeight="0">
         <div className="server-detail-hero" data-tone={resolved.tone}>
-          <div className="server-detail-hero-rail" />
           <Flex direction="column" gap="1" minWidth="0">
             <Flex align="center" gap="3" wrap="wrap">
               <span className="server-name">{server.name}</span>
               <StatusPill label={resolved.label} tone={resolved.tone} pulse={resolved.pulse} />
               {busyLabel ? <span className="app-title-sub">{busyLabel}</span> : null}
             </Flex>
-            <span className="server-host">
-              {server.user || remoteServerDefaultUser(server.type)}@{server.host}
-              {server.battlegroupName ? ` · ${server.battlegroupName}` : ""}
-              {status?.battlegroup.uptime ? ` · up ${status.battlegroup.uptime}` : ""}
+            <span className="server-host" title={status?.collectedAt}>
+              <ClockIcon /> {statusError && status ? "Last success · " : ""}
+              {formatSnapshotAge(status?.collectedAt, now)}
             </span>
           </Flex>
           <Flex align="center" gap="2">
             <ActionButton onClick={onRefresh} busy={busy} pendingLabel="Refreshing">
-              Refresh
+              <UpdateIcon /> Refresh
             </ActionButton>
             <ServerAutoRefreshControl
               enabled={autoRefreshEnabled}
@@ -139,9 +156,44 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
               onToggle={onToggleAutoRefresh}
               onIntervalChange={onAutoRefreshIntervalChange}
             />
-            <ActionButton onClick={onRemove} tone="danger" disabled={busy}>
-              Forget
-            </ActionButton>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger>
+                <button className="action-btn dusk-controls" aria-label="Server controls">
+                  <MixerHorizontalIcon />
+                  <span>Server controls</span>
+                  <ChevronDownIcon />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                {sub === "dashboard" &&
+                  (
+                    [
+                      ["control", "Battlegroup control"],
+                      ["management", "Management service"],
+                      ["connections", "Connections"],
+                      ["technical", "Technical details"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <DropdownMenu.Item
+                      key={id}
+                      onSelect={() => {
+                        const target = document.querySelector<HTMLElement>(
+                          '[data-dashboard-section="' + id + '"]',
+                        );
+                        target?.scrollIntoView({ block: "center" });
+                        target
+                          ?.querySelector<HTMLButtonElement>(".dashboard-drag-handle")
+                          ?.focus({ preventScroll: true });
+                      }}
+                    >
+                      {label}
+                    </DropdownMenu.Item>
+                  ))}
+                <DropdownMenu.Item color="red" disabled={busy} onSelect={onRemove}>
+                  Forget server…
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
           </Flex>
         </div>
 
@@ -151,16 +203,37 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
           onValueChange={(value) => onSubChange(value as ServerSubPage)}
         >
           <div className="server-detail-tab-bar">
-            <Tabs.List size="2" color="bronze">
-              <Tabs.Trigger value="dashboard">Dashboard</Tabs.Trigger>
-              <Tabs.Trigger value="maps">Maps</Tabs.Trigger>
-              <Tabs.Trigger value="pods">Pods</Tabs.Trigger>
+            <Tabs.List size="2" color="amber">
+              <Tabs.Trigger value="dashboard">
+                <DashboardIcon />
+                Dashboard
+              </Tabs.Trigger>
+              <Tabs.Trigger value="maps">
+                <GlobeIcon />
+                Maps
+              </Tabs.Trigger>
+              <Tabs.Trigger value="pods">
+                <CubeIcon />
+                Pods
+              </Tabs.Trigger>
               {managementReady ? (
                 <>
-                  <Tabs.Trigger value="users">Users</Tabs.Trigger>
-                  <Tabs.Trigger value="admin">Admin</Tabs.Trigger>
-                  <Tabs.Trigger value="welcome">Welcome Package</Tabs.Trigger>
-                  <Tabs.Trigger value="tasks">Automated tasks</Tabs.Trigger>
+                  <Tabs.Trigger value="users">
+                    <PersonIcon />
+                    Users
+                  </Tabs.Trigger>
+                  <Tabs.Trigger value="admin">
+                    <GearIcon />
+                    Admin
+                  </Tabs.Trigger>
+                  <Tabs.Trigger value="welcome">
+                    <ArchiveIcon />
+                    Welcome Package
+                  </Tabs.Trigger>
+                  <Tabs.Trigger value="tasks">
+                    <CalendarIcon />
+                    Automated tasks
+                  </Tabs.Trigger>
                 </>
               ) : null}
             </Tabs.List>
@@ -169,6 +242,10 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
 
           <Tabs.Content value="dashboard" className="server-detail-tab-content">
             <ServerDashboard
+              key={server.id}
+              now={now}
+              tunnelId={tunnelId}
+              onMaps={() => onSubChange("maps")}
               resetTarget={layoutResetTarget}
               server={server}
               status={status}

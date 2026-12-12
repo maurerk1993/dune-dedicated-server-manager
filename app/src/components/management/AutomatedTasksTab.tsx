@@ -21,6 +21,7 @@ import type {
   RunDto,
   ScheduleConfig,
 } from "../../types/management";
+import { rememberSchedule } from "../../utils/dashboard-history";
 import { formatDateTime, formatTime } from "../../utils/formatting";
 import Combobox from "./Combobox";
 
@@ -293,6 +294,7 @@ function ScheduleSettings({
   const refresh = useCallback(async () => {
     try {
       const c = await managementApi.getConfig(tunnelId);
+      rememberSchedule(server.id,c);
       setConfig(c);
       setHour(c.restartHour);
       setMinute(c.restartMinute);
@@ -304,7 +306,7 @@ function ScheduleSettings({
     } catch (err) {
       setError(String(err));
     }
-  }, [tunnelId]);
+  }, [tunnelId,server.id]);
 
   useEffect(() => {
     void refresh();

@@ -41,6 +41,8 @@ export type RemoteBattlegroupServerStat = {
 };
 
 export type RemoteHostMetrics = {
+  kernel?: string | null;
+  memoryAvailableBytes?: number | null;
   memoryUsedBytes: number;
   memoryTotalBytes: number;
   swapUsedBytes: number;
@@ -53,10 +55,34 @@ export type RemoteHostMetrics = {
 };
 
 export type RemoteServerStatus = {
+  mapFacts?: MapFact[];
   battlegroup: RemoteBattlegroupStatus;
   package: RemoteServerPackageStatus;
   collectedAt: string;
   hostMetrics?: RemoteHostMetrics | null;
+};
+
+export type MapFact = {
+  reporter?: string | null;
+  partition?: number | null;
+  map?: string | null;
+  label?: string | null;
+  phase: string;
+  memoryBlocked?: boolean;
+  assigned?: boolean;
+  requestBytes?: number | null;
+  createdAt?: string | null;
+  startedAt?: string | null;
+  restarts?: number | null;
+  actual?: number | null;
+  queued?: number | null;
+};
+
+export type Capacity = {
+  allocatable: number | null;
+  reserved: number | null;
+  demand: Record<string, [number | null, number | null]>;
+  checkedAt: number;
 };
 
 export type RemoteServerComponent = {

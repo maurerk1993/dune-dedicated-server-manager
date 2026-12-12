@@ -9,6 +9,7 @@ import type {
   RemoteComponentRestartResult,
 } from "../types/component";
 import type {
+  MapFact, Capacity,
   RemoteServerComponent,
   RemoteServerKind,
   RemoteServerRecord,
@@ -68,7 +69,16 @@ export async function getRemoteServerStatus(request: RemoteActionRequest): Promi
 export async function getRemoteServerComponents(
   request: RemoteActionRequest,
 ): Promise<RemoteServerComponent[]> {
-  return invoke<RemoteServerComponent[]>("remote_server_components", { request });
+  return (await getRemoteDiagnostics(request)).components;
+}
+
+export function getRemoteDiagnostics(request: RemoteActionRequest) {
+  return invoke<{ components: RemoteServerComponent[]; maps: MapFact[] }>("remote_server_components", { request });
+}
+
+export async function checkCapacity(request: RemoteActionRequest): Promise<Capacity> {
+  const result = await invoke<Omit<Capacity,"checkedAt">>("dashboard_capacity", { request });
+  return { ...result, checkedAt: Date.now() };
 }
 
 export async function startRemoteBattlegroup(request: RemoteActionRequest): Promise<RemoteServerStatus> {

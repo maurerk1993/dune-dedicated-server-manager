@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import {
   detectRemoteUbuntuServers,
-  getRemoteServerComponents,
+  getRemoteDiagnostics,
   getRemoteServerStatus,
   restartRemoteBattlegroup,
   startRemoteBattlegroup,
@@ -18,6 +18,7 @@ import type {
 } from "../types/server";
 import { errorMessage } from "../utils/errors";
 import { withTimeout } from "../utils/async";
+import { recordSnapshot, forgetSamples } from "../utils/dashboard-history";
 import { log } from "../utils/logging";
 import {
   omitKey,
@@ -86,22 +87,22 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
     setRemoteComponentLogs((logs) => omitPrefix(logs, `${server.id}:`));
     setRemoteComponentLogBusy((busy) => omitPrefix(busy, `${server.id}:`));
     setRemoteComponentRestartBusy((busy) => omitPrefix(busy, `${server.id}:`));
-    setRemoteServerStatusErrors((errors) => omitKey(errors, server.id));
     try {
       const { liveServer, status, components } = await withTimeout(
         (async () => {
           const liveServer = await detectRemoteServerDetails(server);
           const request = remoteServerActionRequest(liveServer);
-          const [status, components] = await Promise.all([
+          const [status, diagnostics] = await Promise.all([
             getRemoteServerStatus(request),
-            getRemoteServerComponents(request),
+            getRemoteDiagnostics(request),
           ]);
-          return { liveServer, status, components };
+          return { liveServer, status: { ...status, mapFacts: diagnostics.maps }, components: diagnostics.components };
         })(),
         REMOTE_REFRESH_TIMEOUT_MS,
         "Refresh timed out after 60 seconds while the battlegroup was changing state. You can retry now.",
       );
       if (!isCurrentServerOperation(server.id, operationId)) return;
+      recordSnapshot(liveServer.id, status);
       setRemoteServers((servers) => persistRemoteServers(upsertRemoteServer(servers, liveServer)));
       setRemoteServerStatuses((statuses) => ({ ...statuses, [liveServer.id]: status }));
       setRemoteServerComponents((current) => ({ ...current, [liveServer.id]: components }));
@@ -183,16 +184,18 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
       );
       setRemoteServerBusy((busy) => ({ ...busy, [server.id]: "Refreshing server services" }));
       try {
-        const components = await withTimeout(
-          getRemoteServerComponents(request),
+        const diagnostics = await withTimeout(
+          getRemoteDiagnostics(request),
           REMOTE_COMPONENT_REFRESH_TIMEOUT_MS,
           "Service details timed out after the battlegroup action completed.",
         );
         if (isCurrentServerOperation(server.id, operationId)) {
-          setRemoteServerComponents((current) => ({ ...current, [liveServer.id]: components }));
+          setRemoteServerComponents((current) => ({ ...current, [liveServer.id]: diagnostics.components }));
+          setRemoteServerStatuses((current) => ({ ...current, [liveServer.id]: { ...status, mapFacts: diagnostics.maps } }));
         }
       } catch (err) {
         if (isCurrentServerOperation(server.id, operationId)) {
+          setRemoteServerComponents((current) => omitKey(current, liveServer.id));
           appendLogRow(
             log.warn(
               "remote.components",
@@ -213,6 +216,7 @@ export function useRemoteServerStatus({ appendLogRow, setRemoteServers }: UseRem
   };
 
   const clearStatusForServer = (serverId: string) => {
+    forgetSamples(serverId);
     activeOperationIdsRef.current.delete(serverId);
     setRemoteServerStatuses((statuses) => omitKey(statuses, serverId));
     setRemoteServerComponents((components) => omitKey(components, serverId));
