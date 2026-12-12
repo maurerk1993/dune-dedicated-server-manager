@@ -1,5 +1,5 @@
 export const DEFAULT_DASHBOARD_ORDER = [
-  "overview", "services", "maps", "control", "technical", "management", "connections",
+  "overview", "maps", "services", "control", "technical", "management", "connections",
 ] as const;
 
 export type DashboardSectionId = (typeof DEFAULT_DASHBOARD_ORDER)[number];

@@ -1,3 +1,4 @@
+use super::dashboard::{map_snapshot, ComponentSnapshot};
 use dune_manager_core::errors::failure;
 use dune_manager_core::models::CommandResult;
 use dune_manager_core::orchestration::{RemoteCommandRunner, RusshRunner};
@@ -7,7 +8,7 @@ use crate::commands::shared::sh_single_quoted;
 use crate::commands::status_helpers::{pod_component, server_resource_components};
 use crate::commands::status_naming::friendly_map_name;
 use crate::dto::{
-    RemoteBattlegroupServerStat, RemoteBattlegroupStatus, RemoteHostMetrics, RemoteServerComponent,
+    RemoteBattlegroupServerStat, RemoteBattlegroupStatus, RemoteHostMetrics,
     RemoteServerPackageStatus, RemoteServerStatus,
 };
 
@@ -66,6 +67,8 @@ fn read_host_metrics(runner: &RusshRunner) -> CommandResult<RemoteHostMetrics> {
 set +e
 mem_total_kb=$(awk '$1 == "MemTotal:" { print $2; exit }' /proc/meminfo)
 mem_available_kb=$(awk '$1 == "MemAvailable:" { print $2; exit }' /proc/meminfo)
+printf 'memReportedKb=%s\n' "$mem_available_kb"
+printf 'kernel=%s\n' "$(uname -r)"
 if [ -z "$mem_available_kb" ]; then
   mem_available_kb=$(awk '
     $1 == "MemFree:" { free = $2 }
@@ -149,6 +152,19 @@ fn parse_host_metrics(output: &str) -> Option<RemoteHostMetrics> {
         return None;
     }
     Some(RemoteHostMetrics {
+        kernel: output
+            .lines()
+            .find_map(|s| s.strip_prefix("kernel="))
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+            })
+            .map(str::to_owned),
+        memory_available_bytes: integer("memReportedKb")
+            .filter(|v| *v <= memory_total_kb)
+            .and_then(|v| v.checked_mul(1024)),
         memory_used_bytes: memory_total_kb
             .saturating_sub(memory_available_kb)
             .saturating_mul(1024),
@@ -504,7 +520,7 @@ fn is_current_database_utility_pod(role: &str, phase: &str) -> bool {
 pub fn read_remote_server_components(
     runner: &RusshRunner,
     namespace: &str,
-) -> CommandResult<Vec<RemoteServerComponent>> {
+) -> CommandResult<ComponentSnapshot> {
     let pods = runner.run_json(
         &format!(
             "sudo kubectl get pods -n {} -o json",
@@ -583,10 +599,13 @@ pub fn read_remote_server_components(
         ),
     ];
     components.extend(server_resource_components(&resources));
-    Ok(components
-        .into_iter()
-        .filter(|component| component.state != "Not present")
-        .collect())
+    Ok(ComponentSnapshot {
+        maps: map_snapshot(&pods, &resources),
+        components: components
+            .into_iter()
+            .filter(|component| component.state != "Not present")
+            .collect(),
+    })
 }
 
 pub fn remote_records_from_battlegroups(

@@ -203,7 +203,7 @@ fn parse_cpu_quantity(value: &str) -> Option<f64> {
     value.parse::<f64>().ok().map(|number| number * 1_000.0)
 }
 
-fn parse_memory_quantity(value: &str) -> Option<u64> {
+pub(super) fn parse_memory_quantity(value: &str) -> Option<u64> {
     let value = value.trim();
     const UNITS: [(&str, f64); 8] = [
         ("Ki", 1024.0),

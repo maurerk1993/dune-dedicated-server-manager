@@ -46,7 +46,7 @@ try {
   await page.mouse.move(servicesBounds.x + 20, servicesBounds.y + servicesBounds.height - 10, { steps: 10 });
   await page.mouse.move(servicesBounds.x + 21, servicesBounds.y + servicesBounds.height - 9);
   await page.mouse.up();
-  assert.deepEqual(await ids(), original, "native drag also moves sections downward");
+  assert.deepEqual(await ids(), ["overview","services","maps",...original.slice(3)], "native drag also moves sections downward");
   await handle("maps").dragTo(page.locator("[data-dashboard-section=overview]"), { targetPosition: { x: 20, y: 5 } });
   await page.reload();
   await handle("maps").waitFor();

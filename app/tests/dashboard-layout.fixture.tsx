@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Theme, Tabs } from "@radix-ui/themes";
 import "@radix-ui/themes/styles.css";
 import "../src/styles.css";
+import "../src/spice-dusk.css";
 import ServerDashboard from "../src/components/servers/ServerDashboard";
 
 function Fixture() {

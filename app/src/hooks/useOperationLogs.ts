@@ -14,7 +14,7 @@ export function useOperationLogs() {
   const persisted = useMemo(readLogSidebar, []);
   const [logRows, setLogRows] = useState<LogRow[]>([]);
   const [logLevelFilter, setLogLevelFilter] = useState<LogLevelFilter>("info");
-  const [logPanelCollapsed, setLogPanelCollapsedState] = useState<boolean>(persisted.collapsed ?? false);
+  const [logPanelCollapsed, setLogPanelCollapsedState] = useState<boolean>(persisted.collapsed ?? true);
   const [scopeToActiveServer, setScopeToActiveServerState] = useState<boolean>(
     persisted.scopeToActiveServer ?? true,
   );
