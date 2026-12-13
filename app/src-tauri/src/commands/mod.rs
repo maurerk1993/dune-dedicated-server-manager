@@ -8,6 +8,7 @@ mod logs;
 mod management_api;
 mod management_service;
 mod preflight;
+mod server_logs;
 pub(crate) mod shared;
 mod status;
 mod status_data;
@@ -40,6 +41,7 @@ pub use management_service::{
     restart_management_service, uninstall_management_service,
 };
 pub use preflight::check_remote_sudo;
+pub use server_logs::{recent_server_logs, save_diagnostics};
 pub use status::{remote_server_components, remote_server_status};
 pub use tunnel::{
     server_tunnel_status, start_custom_tunnel, start_server_tunnel, stop_all_tunnels,

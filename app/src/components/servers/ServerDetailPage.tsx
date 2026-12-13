@@ -3,6 +3,7 @@ import { Box, Flex, Tabs, Text, DropdownMenu } from "@radix-ui/themes";
 import {
   DashboardIcon,
   HeartIcon,
+  ReaderIcon,
   GlobeIcon,
   CubeIcon,
   PersonIcon,
@@ -33,6 +34,7 @@ import ServerDashboard from "./ServerDashboard";
 import ServerMaps from "./ServerMaps";
 import ServerConfiguration from "./ServerConfiguration";
 import ServerHealth from "./ServerHealth";
+import ServerLogs from "./ServerLogs";
 import ServerPods from "./ServerPods";
 import AdminTab, { type AdminTabPrefill } from "../management/AdminTab";
 import AutomatedTasksTab from "../management/AutomatedTasksTab";
@@ -247,6 +249,10 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
                 <HeartIcon />
                 Health
               </Tabs.Trigger>
+              <Tabs.Trigger value="logs">
+                <ReaderIcon />
+                Logs
+              </Tabs.Trigger>
             </Tabs.List>
             <div ref={setLayoutResetTarget} className="dashboard-reset-slot" />
           </div>
@@ -295,6 +301,9 @@ export default function ServerDetailPage(props: ServerDetailPageProps) {
           </Tabs.Content>
           <Tabs.Content value="health" className="server-detail-tab-content">
             <ServerHealth key={server.id} server={server} now={now} busy={busy} />
+          </Tabs.Content>
+          <Tabs.Content value="logs" className="server-detail-tab-content">
+            {sub === "logs" && <ServerLogs key={server.id} server={server} busy={busy} />}
           </Tabs.Content>
           <Tabs.Content value="pods" className="server-detail-tab-content">
             <ServerPods
