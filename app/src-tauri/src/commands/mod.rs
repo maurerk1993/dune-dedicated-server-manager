@@ -3,6 +3,7 @@ mod component;
 mod configuration;
 mod dashboard;
 mod discovery;
+mod health;
 mod logs;
 mod management_api;
 mod management_service;
@@ -22,6 +23,7 @@ pub use component::{remote_component_log_tail, restart_remote_component};
 pub use configuration::configuration_snapshot;
 pub use dashboard::dashboard_capacity;
 pub use discovery::detect_remote_ubuntu_servers;
+pub use health::health_snapshot;
 pub use logs::{get_logs_folder, record_operation_log};
 pub use management_api::{
     ms_cluster, ms_get_config, ms_grant_house_scrip, ms_grant_quality_item, ms_health, ms_history,
