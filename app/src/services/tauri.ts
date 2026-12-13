@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { FileReading } from "../utils/configuration";
+import type { HealthSection, Reading } from "../utils/health";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { open as openShell } from "@tauri-apps/plugin-shell";
@@ -75,6 +76,10 @@ export async function getRemoteServerComponents(
 
 export function getRemoteDiagnostics(request: RemoteActionRequest) {
   return invoke<{ components: RemoteServerComponent[]; maps: MapFact[] }>("remote_server_components", { request });
+}
+
+export function checkHealth(request: RemoteActionRequest, section: HealthSection) {
+  return invoke<Reading[]>("health_snapshot", { request, section });
 }
 
 export function checkConfiguration(request: RemoteActionRequest) {
