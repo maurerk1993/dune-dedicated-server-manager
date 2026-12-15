@@ -7,6 +7,7 @@ import {
   recordSnapshot,
   forgetSamples,
   series,
+  historyTicks,
 } from "../src/utils/dashboard-history.ts";
 
 const now = Date.UTC(2026, 0, 2, 12);
@@ -105,6 +106,36 @@ test("history samples once per bucket, retains gaps, expires and never stores se
   assert.deepEqual(series(samples, "reserved", now - 3600000, now), []);
   forgetSamples(id);
   assert.deepEqual(readSamples(id), []);
+});
+test("a weekly view preserves short player peaks, zero and missing readings", () => {
+  const rows = [0, 7, 0, null, 2].map((players, i) => ({ time: now - (4 - i) * 120000, players }));
+  const points = series(rows, "players", now - 7 * 86400000, now);
+  assert.deepEqual(
+    points.map((p) => p.value),
+    [0, 7, 0, 2],
+  );
+  assert.deepEqual(
+    points.map((p) => p.gap),
+    [true, false, false, true],
+  );
+});
+test("chart ticks cover constant, fractional and whole-person scales", () => {
+  for (const expanded of [true, false]) {
+    for (const [field, min, max] of [
+      ["players", 0, 0],
+      ["players", 1, 7],
+      ["players", 1, 15],
+      ["physical", 3.5, 3.5],
+      ["cpu", 2, 99.9],
+      ["disk", 107.001, 107.006],
+      ["reserved", 12, 48],
+    ]) {
+      const axis = historyTicks(field, min, max, expanded);
+      assert.ok(axis[0] <= min && axis.at(-1) >= max);
+      assert.ok(axis.length >= 3 && axis.every((v, i) => !i || v > axis[i - 1]));
+      if (field === "players") assert.ok(axis.every(Number.isInteger));
+    }
+  }
 });
 test("restart times skip gaps, use the later repeated hour and reject unknown configurations", () => {
   const date = (h, iso) =>

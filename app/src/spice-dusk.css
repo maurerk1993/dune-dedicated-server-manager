@@ -481,6 +481,10 @@
   border: 1.5px solid;
   border-radius: 50%;
 }
+.dusk-phase:is([data-state="Running · empty"], [data-state="Running"]) i {
+  color: var(--color-ok);
+  background: currentColor;
+}
 .dusk-phase:is([data-state="Playing"], [data-state="Failed"]) i {
   background: currentColor;
 }
@@ -581,8 +585,7 @@
   font-size: 14px;
   font-weight: 600;
 }
-.dusk-tile h3 svg,
-.dusk-chart {
+.dusk-tile h3 svg {
   color: var(--color-accent);
 }
 .dusk-tile > strong {
@@ -609,9 +612,6 @@
 }
 .dusk-ranges button {
   padding: 3px 8px;
-}
-.dusk-chart {
-  width: 100%;
 }
 @container dashboard (max-width:1160px) {
   .dusk-stats > div {

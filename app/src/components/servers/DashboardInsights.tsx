@@ -1,113 +1,12 @@
 import { useMemo, useState } from "react";
-import { ArchiveIcon, BarChartIcon, CalendarIcon, LayersIcon } from "@radix-ui/react-icons";
+import { ArchiveIcon, CalendarIcon, LayersIcon } from "@radix-ui/react-icons";
 import { managementApi } from "../../services/management";
 import type { RemoteServerStatus } from "../../types/server";
-import {
-  nextRestart,
-  readSamples,
-  series,
-  rememberSchedule,
-  schedules,
-  type Sample,
-} from "../../utils/dashboard-history";
+import { nextRestart, rememberSchedule, schedules } from "../../utils/dashboard-history";
 import { formatDuration } from "../../utils/dashboard";
 import { gib, GIB } from "../../utils/dashboard-maps";
+import ResourceHistory from "./ResourceHistory";
 
-const windows = { "1h": 1, "6h": 6, "24h": 24, "7d": 168 };
-const fields = {
-  cpu: "CPU",
-  physical: "Physical RAM",
-  reserved: "Reserved RAM",
-  disk: "Storage",
-  players: "Players",
-};
-function History({ id, now }: { id: string; now: number }) {
-  const [range, setRange] = useState<keyof typeof windows>("1h");
-  const [field, setField] = useState<keyof Omit<Sample, "time">>("cpu");
-  const start = now - windows[range] * 3600000;
-  const points = series(readSamples(id), field, start, now);
-  const scale = field === "cpu" ? 100 : Math.max(1, ...points.map((p) => p.value));
-  const format = (value: number) =>
-    field === "cpu"
-      ? Math.round(value) + "%"
-      : field === "players"
-        ? String(value)
-        : gib(value, 1) + " GiB";
-  const time = (t: number) =>
-    new Date(t).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  const plot = points.map((p) => ({
-    x: ((p.time - start) / (now - start)) * 300,
-    y: 48 - (p.value / scale) * 44,
-    gap: p.gap,
-  }));
-  return (
-    <section className="dusk-box dusk-tile">
-      <h3>
-        <BarChartIcon />
-        Resource history
-      </h3>
-      <div className="dusk-ranges">
-        {(Object.keys(windows) as (keyof typeof windows)[]).map((k) => (
-          <button key={k} aria-pressed={range === k} onClick={() => setRange(k)}>
-            {k}
-          </button>
-        ))}
-      </div>
-      <select
-        aria-label="History metric"
-        value={field}
-        onChange={(e) => setField(e.target.value as keyof typeof fields)}
-      >
-        {Object.entries(fields).map(([key, name]) => (
-          <option key={key} value={key}>
-            {name}
-          </option>
-        ))}
-      </select>
-      {points.length < 2 ? (
-        <span>
-          {field === "reserved"
-            ? "Requires two capacity checks in this period."
-            : "Collecting · two samples needed"}
-        </span>
-      ) : (
-        <>
-          <div className="dusk-between">
-            <span>Peak {format(Math.max(...points.map((p) => p.value)))}</span>
-            <strong>Last {format(points[points.length - 1].value)}</strong>
-          </div>
-          <svg
-            viewBox="0 0 300 52"
-            className="dusk-chart"
-            role="img"
-            aria-label={fields[field] + " over " + range + "; breaks indicate missing readings"}
-          >
-            <path
-              d={plot.map((p) => (p.gap ? "M" : "L") + p.x + " " + p.y).join(" ")}
-              stroke="currentColor"
-              strokeWidth={2}
-              fill="none"
-            />
-            {plot.map((p, i) =>
-              p.gap || plot[i + 1]?.gap || i === plot.length - 1 ? (
-                <circle key={i} cx={p.x} cy={p.y} r={2} fill="currentColor" />
-              ) : null,
-            )}
-          </svg>
-          <div className="dusk-between">
-            <span>{time(start)}</span>
-            <span>Now</span>
-          </div>
-        </>
-      )}
-    </section>
-  );
-}
 export default function DashboardInsights({
   id,
   status,
@@ -181,7 +80,7 @@ export default function DashboardInsights({
           </button>
         )}
       </section>
-      <History id={id} now={now} />
+      <ResourceHistory key={id} id={id} now={now} />
       <section className="dusk-box dusk-tile">
         <h3>
           <ArchiveIcon />
