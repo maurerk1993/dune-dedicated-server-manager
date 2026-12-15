@@ -27,6 +27,15 @@ try {
     localStorage.setItem("dune-manager.remote-servers", JSON.stringify([server]));
     localStorage.setItem("dune-manager.active-page", JSON.stringify({ activeServerId: server.id }));
     const Gi = 2 ** 30;
+    const readings = Array.from({ length: 81 }, (_, i) => ({
+      time: Date.now() - (162 - i * 2) * 60000,
+      players: [1, 2, 4, 5, 4, 2, 0, 1, 3, 5, 8, 6, 4, 7, 3, 6, 3][Math.floor(i / 5)],
+      cpu: 14 + 5 * Math.cos(i / 4),
+      physical: (25 + Math.sin(i / 4)) * Gi,
+      disk: (118 + i / 100) * Gi,
+      reserved: null,
+    }));
+    localStorage.setItem("dune-manager.samples.v1:" + server.id, JSON.stringify(readings));
     const rows = [
       ["Polar Sink", 44, 0, 3, 14],
       ["Hagga Basin", 1, 2, 46, 12],
@@ -177,6 +186,12 @@ try {
       throw e;
     });
   assert.equal(await page.evaluate(() => calls.includes("dashboard_capacity")), false);
+  const card = page.locator(".rh-card");
+  const metric = card.getByLabel("History metric");
+  assert.equal(await metric.inputValue(), "players");
+  await metric.selectOption("reserved");
+  await card.getByText(/recorded only when you check capacity/).waitFor();
+  await metric.selectOption("players");
   await page.getByText("Check capacity", { exact: true }).click();
   await page
     .getByText(/1.56 GiB/)
@@ -202,6 +217,68 @@ try {
   };
   await screenshot("desktop");
   await fit(5);
+  const dot = async (state) =>
+    page
+      .locator('.dusk-phase[data-state="' + state + '"] i')
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const green = await dot("Playing");
+  assert.notEqual(green, "rgba(0, 0, 0, 0)");
+  assert.equal(await dot("Running · empty"), green);
+  await card.getByRole("button", { name: "6h", exact: true }).click();
+  assert.ok((await card.locator(".rh-plot text").count()) >= 5);
+  assert.equal(await card.locator(".rh-summary strong").last().innerText(), "8");
+  const capture = async (el, name) => {
+    if (process.env.HISTORY_OUT)
+      await el.screenshot({
+        path: process.env.HISTORY_OUT + "/" + name + ".png",
+        animations: "disabled",
+      });
+  };
+  await capture(card, "history-card");
+  await capture(page.locator(".dusk-table"), "history-maps");
+  await card.getByRole("button", { name: "Expand resource history" }).click();
+  const modal = page.getByRole("dialog", { name: "Resource history" });
+  await modal.getByRole("button", { name: "7d", exact: true }).click();
+  await capture(modal, "history-week");
+  await modal.getByRole("button", { name: "Fit data" }).click();
+  const chart = modal.getByRole("slider");
+  await chart.press("Home");
+  await chart.press("ArrowRight");
+  assert.equal(await chart.getAttribute("aria-valuenow"), "2");
+  await chart.hover();
+  await modal.locator(".rh-tip").waitFor();
+  await capture(modal, "history-expanded");
+  for (const width of [1440, 960, 640, 390]) {
+    await page.setViewportSize({ width, height: 840 });
+    const fits = (el) => el.scrollWidth <= el.clientWidth + 2;
+    assert.ok(await card.evaluate(fits));
+    assert.ok(await modal.evaluate(fits));
+    if (width === 390) await capture(modal, "history-narrow");
+  }
+  const choice = modal.getByLabel("History metric");
+  await choice.selectOption("reserved");
+  assert.equal(await modal.locator(".rh-summary strong").first().innerText(), "35.563 GiB");
+  assert.equal(await modal.getByRole("slider").getAttribute("aria-valuemax"), "1");
+  await choice.selectOption("cpu");
+  assert.match(await modal.locator(".rh-plot").textContent(), /%/);
+  await choice.selectOption("physical");
+  assert.match(await modal.locator(".rh-plot").textContent(), /GiB/);
+  await choice.selectOption("disk");
+  assert.match(await modal.locator(".rh-plot").textContent(), /GiB/);
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "hidden" });
+  assert.equal(await metric.inputValue(), "disk");
+  assert.equal(
+    await card.getByRole("button", { name: "7d", exact: true }).getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await page.evaluate(() => calls.filter((c) => c === "dashboard_capacity").length),
+    1,
+  );
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.locator(".server-detail-tab-content:visible").evaluate((el) => (el.scrollTop = 0));
   await page.getByText("See why").click();
   await page.getByText("Already reserved").waitFor();
   await screenshot("details");
@@ -210,6 +287,7 @@ try {
   await page.getByLabel("Close map details").click();
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.getByRole("button", { name: /^All 10/ }).click();
+  assert.equal(await dot("Stopped"), "rgba(0, 0, 0, 0)");
   await fit(8);
   await screenshot("wide");
   await page.getByRole("button", { name: /Active \+ waiting/ }).click();
@@ -266,7 +344,10 @@ try {
   }
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.getByRole("button", { name: "Close map details" }).click();
-  assert.equal(await page.evaluate(() => calls.filter((c) => c === "dashboard_capacity").length), 1);
+  assert.equal(
+    await page.evaluate(() => calls.filter((c) => c === "dashboard_capacity").length),
+    1,
+  );
   await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await page.evaluate(() => (window.fail = true));
   await page.getByText("Refresh", { exact: true }).first().click();

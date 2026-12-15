@@ -89,19 +89,44 @@ export function recordSnapshot(id: string, status: RemoteServerStatus, capacity?
   }
 }
 
-export function series(samples: Sample[], field: keyof Omit<Sample, "time">, from: number, to: number) {
-  const step = Math.max(slot, (to - from) / 120);
-  const points = new Map<number, { time: number; value: number; gap: boolean }>();
+export type Metric = Exclude<keyof Sample, "time">;
+export type Reading = { time: number; value: number; gap: boolean };
+
+// Storage is already capped at one sample per two minutes for a week. Keep
+// all of those samples: last-per-display-bucket dropped peaks and short gaps.
+export function series(samples: Sample[], field: Metric, from: number, to: number) {
+  const points: Reading[] = [];
   let last = -Infinity;
   for (const s of samples) {
+    if (s.time < from || s.time > to) continue;
     const value = s[field];
-    if (value == null || s.time < from || s.time > to) continue;
-    const bucket = Math.floor((s.time - from) / step);
-    const gap = s.time - last > 5 * minute;
-    points.set(bucket, { time: s.time, value, gap: gap || !!points.get(bucket)?.gap });
+    if (value == null || !Number.isFinite(value) || value < 0) {
+      last = -Infinity;
+      continue;
+    }
+    points.push({ time: s.time, value, gap: s.time - last > 5 * minute });
     last = s.time;
   }
-  return [...points.values()];
+  return points;
+}
+
+// Plot in players, percent or GiB. Use whole player counts, and allow a
+// narrower labeled scale for memory and disk so small changes stay legible.
+export function historyTicks(field: Metric, min: number, max: number, expanded: boolean) {
+  const zero = field === "players" || field === "cpu";
+  const target = expanded ? 6 : 3;
+  const span = max - (zero ? 0 : min);
+  const unit = field === "players" ? 1 : field === "cpu" ? 0.5 : 0.01;
+  const rough = Math.max(unit, span / target);
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10]
+    .map((n) => n * magnitude)
+    .find((n) => n >= rough && (field !== "players" || Number.isInteger(n)))!;
+  const bottom = zero ? 0 : Math.max(0, Math.floor(min / step) - (span < step ? 1 : 0));
+  const top = Math.max(bottom + 2, Math.ceil(max / step));
+  return Array.from({ length: top - bottom + 1 }, (_, i) =>
+    Number(((bottom + i) * step).toFixed(3)),
+  );
 }
 
 export type RestartSchedule = Pick<
