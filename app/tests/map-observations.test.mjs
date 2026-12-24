@@ -63,6 +63,114 @@ const running = {
   memoryBlocked: false,
   restarts: 0,
 };
+test("restart placeholders have separate keys, clocks and no partition-zero demand", () => {
+  const serverStats = ["Basin", "Overmap", "Desert"].map((rawMap) => ({
+    rawMap,
+    map: rawMap + " #0",
+    partitionIndex: 0,
+    serverName: "shared",
+    players: "",
+    ready: "false",
+    phase: "Initializing",
+  }));
+  const mapFacts = serverStats.map(({ rawMap }, i) => ({
+    map: rawMap,
+    partition: 0,
+    reporter: i ? "boot-" + i : "shared",
+    phase: "Running",
+    startedAt: iso(i),
+  }));
+  mapFacts.push({ phase: "Demand", partition: 0, actual: 3, queued: 2 });
+  const read = (stats) =>
+    mapRows(
+      { collectedAt: iso(10), battlegroup: { serverStats: stats }, mapFacts },
+      { demand: { 0: [3, 2] } },
+    );
+  const rows = read(serverStats);
+  assert.equal(rows.length, 3);
+  assert.equal(new Set(rows.map((m) => m.key)).size, 3);
+  assert.deepEqual(
+    rows.map((m) => m.seconds),
+    [10, 9, 8],
+  );
+  assert.deepEqual(
+    rows.map((m) => m.row.map),
+    ["Basin", "Overmap", "Desert"],
+  );
+  assert.ok(rows.every((m) => m.state === "Initializing" && m.queue === null && m.online === null));
+  assert.deepEqual(
+    read([...serverStats].reverse())
+      .reverse()
+      .map((m) => m.key),
+    rows.map((m) => m.key),
+  );
+});
+
+test("identical placeholders stay distinct and valid instances of one map stay independent", () => {
+  const stat = {
+    rawMap: "Example",
+    map: "Example",
+    players: "",
+    ready: "false",
+    phase: "Initializing",
+  };
+  const boot = mapRows({ battlegroup: { serverStats: [stat, stat] } });
+  assert.equal(boot.length, 2);
+  assert.notEqual(boot[0].key, boot[1].key);
+  const serverStats = [1, 31].map((partitionIndex) => ({
+    ...stat,
+    partitionIndex,
+    serverName: "shared",
+    ready: "true",
+    phase: "Running",
+    players: "0",
+  }));
+  const mapFacts = [
+    { map: "Example", partition: 31, reporter: "shared", phase: "Running" },
+    { map: "Old", partition: 1, reporter: "shared", phase: "Failed" },
+  ];
+  const rows = mapRows({ battlegroup: { serverStats }, mapFacts });
+  assert.equal(rows.length, 2);
+  assert.notEqual(rows[0].key, rows[1].key);
+  assert.equal(rows[0].pod, undefined);
+  assert.equal(rows[1].pod, mapFacts[0]);
+  assert.ok(rows.every((m) => m.state === "Running · empty"));
+});
+
+test("a stale pod cannot claim a partition already assigned to a different map", () => {
+  const boot = {
+    rawMap: "Starting",
+    map: "Starting",
+    ready: "false",
+    phase: "Initializing",
+    players: "",
+  };
+  const live = {
+    rawMap: "Live",
+    map: "Live #17",
+    partitionIndex: 17,
+    ready: "true",
+    phase: "Running",
+    players: "3",
+  };
+  const mapFacts = [
+    { map: "Starting", partition: 17, reporter: "old", phase: "Running" },
+    { phase: "Demand", partition: 17, actual: 3, queued: 1 },
+  ];
+  for (const serverStats of [
+    [boot, live],
+    [live, boot],
+  ]) {
+    const rows = mapRows({ battlegroup: { serverStats }, mapFacts });
+    assert.equal(rows.length, 2);
+    const starting = rows.find((m) => m.row.rawMap === "Starting");
+    assert.equal(starting.pod, undefined);
+    assert.equal(starting.online, null);
+    assert.equal(starting.queue, null);
+    assert.equal(rows.find((m) => m.row.rawMap === "Live").online, 3);
+  }
+});
+
 test("the scaling target replaces an unassigned startup ordinal without duplicating the row", () => {
   const rows = mapRows({
     collectedAt: iso(5),
@@ -145,7 +253,12 @@ test("exit history stores known reasons only, and explicit shutdown is recorded 
   const id = "exits";
   sample(id, 20, running);
   const stopped = { phase: "Stopped", reporter: null, partition: null };
-  const restart = sample(id, 50, { ...running, restarts: 1, startedAt: iso(45), exitReason: "Clean exit" });
+  const restart = sample(id, 50, {
+    ...running,
+    restarts: 1,
+    startedAt: iso(45),
+    exitReason: "Clean exit",
+  });
   assert.equal(restart.h.recent[0].reason, "Clean exit");
   sample(id, 60, stopped);
   const result = sample(id, 70, stopped);

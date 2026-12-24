@@ -277,7 +277,7 @@ struct PartitionStats {
 /// `status.runtime` as the live game telemetry. Same source the
 /// `gt_server_status.py` cron script consumes. Keep this parser tolerant of
 /// absent fields because ServerStats is populated incrementally during boot.
-fn index_serverstats_by_partition(stats: &Value) -> std::collections::HashMap<i64, PartitionStats> {
+fn index_serverstats_by_partition(stats: &Value) -> std::collections::HashMap<u64, PartitionStats> {
     let mut out = std::collections::HashMap::new();
     let Some(items) = stats.get("items").and_then(Value::as_array) else {
         return out;
@@ -287,7 +287,8 @@ fn index_serverstats_by_partition(stats: &Value) -> std::collections::HashMap<i6
             .get("spec")
             .and_then(|s| s.get("area"))
             .and_then(|a| a.get("partition"))
-            .and_then(Value::as_i64);
+            .and_then(Value::as_u64)
+            .filter(|id| *id > 0);
         let Some(partition) = partition else { continue };
         let area = item.get("spec").and_then(|s| s.get("area"));
         let status = item.get("status");
@@ -368,24 +369,33 @@ fn string_field(value: &Value, key: &str) -> String {
 fn server_stat_from_json(
     server: &Value,
     bg_age: &str,
-    stats_by_partition: &std::collections::HashMap<i64, PartitionStats>,
+    stats_by_partition: &std::collections::HashMap<u64, PartitionStats>,
 ) -> RemoteBattlegroupServerStat {
     // The Funcom operator names this field `partitionMap` in the BattleGroup
     // CR's `status.servers[]` — confirmed against backed-up live CR YAML.
     // Older / alternate operators have used `map` or `name`, so we keep
     // those as fallbacks. With no map at all `friendly_map_name` returns
     // "Game Server" which is what we want to avoid here.
+    // Several maps can report zero during the same restart. It is not a
+    // shared partition, and must not supply a label, reporter or runtime.
     let partition_index = server
         .get("partitionIndex")
         .and_then(Value::as_u64)
-        .or_else(|| server.get("ordinalIndex").and_then(Value::as_u64));
-    let partition_stats = partition_index.and_then(|index| stats_by_partition.get(&(index as i64)));
-    let raw_map = server
+        .or_else(|| server.get("ordinalIndex").and_then(Value::as_u64))
+        .filter(|id| *id > 0);
+    let reported_map = server
         .get("partitionMap")
         .and_then(Value::as_str)
         .or_else(|| server.get("map").and_then(Value::as_str))
         .or_else(|| server.get("name").and_then(Value::as_str))
-        .filter(|value| !value.is_empty())
+        .filter(|value| !value.is_empty());
+    // The two resource reads can straddle a replacement of a partition.
+    let partition_stats = partition_index
+        .and_then(|index| stats_by_partition.get(&index))
+        .filter(|stats| {
+            stats.raw_map.is_empty() || reported_map.is_none_or(|map| map == stats.raw_map)
+        });
+    let raw_map = reported_map
         .or_else(|| partition_stats.map(|stats| stats.raw_map.as_str()))
         .unwrap_or_default();
     let friendly = friendly_map_name(raw_map, raw_map);
@@ -796,6 +806,40 @@ mod tests {
         assert_eq!(rows[1].players, "3");
         assert_eq!(rows[2].map, "Unrecognized Zone #87");
         assert!(rows[2].players.is_empty());
+    }
+
+    #[test]
+    fn restarting_maps_never_share_an_unassigned_partition_or_stale_reporter() {
+        let value = bg(
+            json!({}),
+            json!({"servers": [
+                {"partitionMap":"Survival_1","partitionIndex":0,"phase":"Initializing"},
+                {"partitionMap":"Overmap","ordinalIndex":0,"phase":"Initializing"},
+                {"partitionMap":"Survival_1","partitionIndex":17},
+                {"partitionMap":"Overmap","ordinalIndex":23}
+            ]}),
+        );
+        let stats = json!({"items": [
+            {"metadata":{"name":"placeholder"},"spec":{"area":{"partition":0,"map":"Survival_1"}},
+             "status":{"runtime":{"players":4,"ready":true}}},
+            {"metadata":{"name":"previous"},"spec":{"area":{"partition":17,"map":"Overmap"}},
+             "status":{"runtime":{"players":6,"ready":true}}},
+            {"metadata":{"name":"current"},"spec":{"area":{"partition":23,"map":"Overmap"}},
+             "status":{"runtime":{"players":2,"ready":true}}}
+        ]});
+        let snapshot = battlegroup_status_from_json_with_stats(&value, &stats).unwrap();
+        let rows = snapshot.server_stats;
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].map, "Hagga Basin");
+        assert_eq!(rows[1].map, "Overmap");
+        assert!(rows[..2].iter().all(|r| r.partition_index.is_none()));
+        assert!(rows[..3].iter().all(|r| r.server_name.is_empty()
+            && r.players.is_empty()
+            && r.runtime_ready.is_empty()));
+        assert_eq!(rows[2].map, "Hagga Basin #17");
+        assert_eq!(rows[3].map, "Overmap #23");
+        assert_eq!(rows[3].server_name, "current");
+        assert_eq!(rows[3].players, "2");
     }
 
     #[test]

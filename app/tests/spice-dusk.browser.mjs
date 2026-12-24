@@ -109,6 +109,41 @@ try {
       unregisterCallback: () => {},
       invoke: async (cmd) => {
         window.calls.push(cmd);
+        // During a server-side restart, several maps may briefly share the
+        // unassigned partition and even a reporter from the previous join.
+        if (window.restarting && ["remote_server_status", "remote_server_components"].includes(cmd)) {
+          const booting = window.restarting === "boot";
+          const serverStats = ["Basin", "Overmap", "Desert"].map((rawMap, i) => ({
+            rawMap,
+            map: rawMap + " #" + (booting ? 0 : i + 1),
+            partitionIndex: booting ? 0 : i + 1,
+            serverName: booting ? "shared" : "ready-" + i,
+            players: "0",
+            phase: booting ? "Initializing" : "Running",
+            ready: String(!booting),
+            age: "",
+          }));
+          if (cmd === "remote_server_status")
+            return {
+              collectedAt: ago(0),
+              package: {},
+              battlegroup: {
+                phase: "Healthy", directorPhase: "Healthy", serverGroupPhase: "Running",
+                serverStats, stop: false,
+              },
+            };
+          return {
+            components,
+            maps: serverStats.map((row, i) => ({
+              map: row.rawMap,
+              reporter: booting && i ? "boot-" + i : row.serverName,
+              partition: row.partitionIndex,
+              phase: "Running",
+              startedAt: ago(booting ? 0.2 : 10),
+              assigned: true,
+            })),
+          };
+        }
         switch (cmd) {
           case "detect_remote_ubuntu_servers":
             return [server];
@@ -349,6 +384,27 @@ try {
     1,
   );
   await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  // Keep the same tab mounted across each snapshot, just as for auto-refresh.
+  for (const tab of ["Dashboard", "Maps"]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: tab, exact: true });
+    const body = panel.locator("tbody");
+    for (const stage of ["boot", "ready", "boot", "ready"]) {
+      await page.evaluate((stage) => (window.restarting = stage), stage);
+      await page.getByText("Refresh", { exact: true }).first().click();
+      const expected = stage === "boot" ? "Initializing" : "Running · empty";
+      await body.getByText(expected, { exact: true }).first().waitFor();
+      await panel.getByRole("button", { name: /^Active \+ waiting 3$/ }).waitFor();
+      const count = await body.locator("tr").count();
+      assert.equal(count, 3, tab + " " + stage + ": counted 3 but rendered " + count);
+      assert.equal(await body.getByText(expected, { exact: true }).count(), 3);
+      if (stage === "ready") assert.doesNotMatch(await body.innerText(), /#0|Initializing/);
+    }
+  }
+  await page.evaluate(() => (window.restarting = null));
+  await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await page.getByText("Refresh", { exact: true }).first().click();
+  await page.getByText("Waiting for memory", { exact: true }).waitFor();
   await page.evaluate(() => (window.fail = true));
   await page.getByText("Refresh", { exact: true }).first().click();
   await page.getByText(/latest refresh failed/i).waitFor();

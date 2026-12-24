@@ -118,8 +118,10 @@ fn single<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let first = values.next()?;
     values.next().is_none().then_some(first)
 }
-fn number(v: &Value) -> Option<u64> {
-    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+fn positive_partition(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_str()?.parse().ok())
+        .filter(|id| *id > 0)
 }
 fn mode(set: &Value) -> Option<&'static str> {
     match (
@@ -145,7 +147,7 @@ fn scale_part(set: &Value, extra: &Value) -> Option<u64> {
     if scale["spec"]["replicas"].as_u64() != Some(1) {
         return None;
     }
-    number(single(list(&scale["spec"]["partitions"]).iter())?)
+    positive_partition(single(list(&scale["spec"]["partitions"]).iter())?)
 }
 fn moment(v: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
     chrono::DateTime::parse_from_rfc3339(v.as_str()?).ok()
@@ -199,7 +201,7 @@ fn demand(extra: &Value) -> Vec<MapFact> {
         .filter_map(|(partition, state)| {
             let online = &state["players"]["online"];
             Some(MapFact {
-                partition: Some(partition.parse().ok()?),
+                partition: Some(partition.parse::<u64>().ok().filter(|id| *id > 0)?),
                 phase: "Demand".into(),
                 queued: online["inQueue"].as_u64(),
                 actual: online["actual"].as_u64(),
@@ -246,7 +248,10 @@ pub fn map_snapshot(
         });
         let map = set.and_then(|s| text(&s["spec"]["map"]));
         let partition = record
-            .and_then(|p| number(&p["partitionIndex"]).or_else(|| number(&p["partition"])))
+            .and_then(|p| {
+                positive_partition(&p["partitionIndex"])
+                    .or_else(|| positive_partition(&p["partition"]))
+            })
             .or_else(|| {
                 let set = set?;
                 let one = single(list(&pods["items"]).iter().filter(|p| {
@@ -262,7 +267,7 @@ pub fn map_snapshot(
                     if !member["name"].is_null() || !member["podName"].is_null() {
                         return None;
                     }
-                    number(&member["partitionIndex"]).filter(|id| *id > 0)
+                    positive_partition(&member["partitionIndex"])
                 })
             });
         let status = &pod["status"];
@@ -511,7 +516,7 @@ fn parse_capacity(raw: &str) -> Capacity {
             if let ["Q", key, actual, queued] =
                 line.split_whitespace().collect::<Vec<_>>().as_slice()
             {
-                if let Ok(index) = key.parse() {
+                if let Some(index) = key.parse::<u64>().ok().filter(|id| *id > 0) {
                     snapshot
                         .demand
                         .insert(index, (actual.parse().ok(), queued.parse().ok()));
@@ -556,6 +561,34 @@ mod tests {
         assert!(scale_part(&sets["items"][0], &extra).is_none());
     }
     #[test]
+    fn named_startup_pod_uses_only_assigned_partitions_and_demand() {
+        let pods = json!({"items":[{"metadata":{"name":"starting",
+            "ownerReferences":[{"kind":"ServerSet","uid":"owner"}]},
+            "status":{"phase":"Pending"}}]});
+        let mut sets = json!({"items":[{"kind":"ServerSet","metadata":{"uid":"owner"},
+            "spec":{"map":"Survival_1"},"status":{"targetReplicas":1,
+            "pods":[{"name":"starting","partitionIndex":"0"}]}}]});
+        let mut extra = json!({"items":[
+            {"kind":"ServerSetScale","metadata":{"ownerReferences":[{"kind":"ServerSet","uid":"owner"}]},
+             "spec":{"replicas":1,"partitions":[0]}},
+            {"kind":"BattleGroupDirectorStats","status":{"serverStates":{
+                "0":{"players":{"online":{"actual":8}}},
+                "17":{"players":{"online":{"actual":0}}}
+            }}}
+        ]});
+        let pending = map_snapshot(&pods, &sets, &extra, &Value::Null);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].partition, None);
+        assert_eq!(pending[1].partition, Some(17));
+        assert_eq!(pending[1].actual, Some(0));
+        extra["items"][0]["spec"]["partitions"] = json!([17]);
+        let scaled = map_snapshot(&pods, &sets, &extra, &Value::Null);
+        assert_eq!(scaled[0].partition, Some(17));
+        sets["items"][0]["status"]["pods"][0]["partitionIndex"] = json!(19);
+        let assigned = map_snapshot(&pods, &sets, &extra, &Value::Null);
+        assert_eq!(assigned[0].partition, Some(19));
+    }
+    #[test]
     fn per_process_metrics_and_termination_are_distinct() {
         let pods = json!({"items":[{"metadata":{"name":"fixture","creationTimestamp":"2025-01-01T00:00:00Z"},"spec":{"containers":[{"name":"server","resources":{"requests":{"memory":"2Gi"},"limits":{"memory":"4Gi"}}}]},"status":{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True","lastTransitionTime":"2025-01-01T00:01:00Z"}],"containerStatuses":[{"name":"server","restartCount":1,"lastState":{"terminated":{"reason":"Completed","exitCode":0}}}]}}]});
         let mut metrics = json!({"items":[{"metadata":{"name":"fixture"},"timestamp":chrono::Utc::now().to_rfc3339(),"containers":[{"name":"server","usage":{"memory":"512Mi"}}]}]});
@@ -576,7 +609,8 @@ mod tests {
     }
     #[test]
     fn missing_capacity_does_not_invent_or_erase_queue_data() {
-        let reading = parse_capacity("Q 44 0 1\nDONE");
+        let reading = parse_capacity("Q 0 8 3\nQ 44 0 1\nDONE");
+        assert!(!reading.demand.contains_key(&0));
         assert_eq!(reading.demand[&44], (Some(0), Some(1)));
         assert_eq!(reading.allocatable, None);
         assert!(parse_capacity("Q 44 0 1").demand.is_empty());
