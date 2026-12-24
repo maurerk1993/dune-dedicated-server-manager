@@ -65,39 +65,51 @@ function classify(
   return queue ? "Pending" : "Unknown";
 }
 export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
-  const facts = status?.mapFacts ?? [];
+  // Zero is a temporary startup marker, not a partition shared by all maps.
+  const facts = (status?.mapFacts ?? []).map((p) =>
+    p.partition === 0 ? { ...p, partition: null } : p,
+  );
   const pods = facts.filter(
-    (p) => p.reporter || (p.map && p.partition != null && p.phase !== "Stopped"),
+    (p) =>
+      p.phase !== "Demand" &&
+      (p.reporter || (p.map && p.partition != null && p.phase !== "Stopped")),
   );
   const used = new Set<MapFact>();
+  const keyCounts = new Map<string, number>();
   const rows = status?.battlegroup.serverStats ?? [];
-  const result = rows.map((row, index) => {
+  // A stale startup pod cannot claim another row's assigned partition,
+  // even when the startup row comes first in the response.
+  const assigned = new Set(rows.map((r) => r.partitionIndex));
+  const result = rows.map((stat) => {
+    const row =
+      stat.partitionIndex === 0
+        ? { ...stat, partitionIndex: null, serverName: "", map: stat.map.replace(/ #0$/, "") }
+        : stat;
     const id = row.partitionIndex;
-    const pod = row.serverName ? pods.find((p) => p.reporter === row.serverName) : undefined;
-    const candidates =
-      id == null ? [] : pods.filter((p) => p.partition === id && (!p.map || p.map === row.rawMap));
-    // A starting operator row may only have a placeholder ordinal. Prefer the
-    // single scaling target for that map, never a positional or fuzzy match.
-    const early =
-      !row.serverName &&
-      row.rawMap &&
-      !confirmed(row.ready) &&
-      (id == null || id === 0) &&
-      rows.filter((r) => r.rawMap === row.rawMap).length === 1
-        ? pods.filter(
-            (p) =>
-              p.map === row.rawMap && p.partition != null && p.partition > 0 && p.phase !== "Stopped",
-          )
-        : [];
-    const match =
-      pod ??
-      (!row.serverName && candidates.length === 1
-        ? candidates[0]
-        : early.length === 1
-          ? early[0]
-          : undefined);
+    // Operator and pod snapshots may straddle the restart. Never attach the
+    // same pod twice, or trust a reporter that contradicts the map or instance.
+    const candidates = pods.filter((p) => {
+      if (used.has(p) || (p.map && row.rawMap && p.map !== row.rawMap)) return false;
+      if (id == null && p.partition != null && assigned.has(p.partition)) return false;
+      if (row.serverName)
+        return (
+          p.reporter === row.serverName && (id == null || p.partition == null || p.partition === id)
+        );
+      if (id != null) return p.partition === id && (!p.map || p.map === row.rawMap);
+      // Only a unique starting row can claim a single pod or scale target by map.
+      return (
+        !!row.rawMap &&
+        p.map === row.rawMap &&
+        !confirmed(row.ready) &&
+        p.phase !== "Stopped" &&
+        p.phase !== "Stopping" &&
+        rows.filter((r) => r.rawMap === row.rawMap).length === 1
+      );
+    });
+    const match = candidates.length === 1 ? candidates[0] : undefined;
     if (match) used.add(match);
     const part = match?.partition ?? id;
+    if (part != null) assigned.add(part);
     const effective =
       part != null && part !== id
         ? {
@@ -106,12 +118,7 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
             map: (match?.label || row.map.replace(/ #\d+$/, "")) + " #" + part,
           }
         : row;
-    const unique = part != null && part > 0;
-    return build(
-      effective,
-      match,
-      unique ? "map:" + part : "report:" + (row.serverName || row.map + index),
-    );
+    return build(effective, match);
   });
   for (const fact of facts) {
     if (!fact.map || used.has(fact) || fact.phase === "Demand") continue;
@@ -125,7 +132,8 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
     )
       continue;
     if (fact.reporter && fact.phase === "Stopped") continue;
-    if (fact.partition != null && result.some((r) => r.row.partitionIndex === fact.partition)) continue;
+    if (fact.partition != null && result.some((r) => r.row.partitionIndex === fact.partition))
+      continue;
     const duplicate = result.filter((r) => r.row.rawMap === fact.map);
     if (
       duplicate.length &&
@@ -147,14 +155,23 @@ export function mapRows(status?: RemoteServerStatus, check?: Capacity) {
           age: "",
         },
         fact,
-        fact.partition != null ? "map:" + fact.partition : "extra:" + (fact.reporter || fact.map),
       ),
     );
   }
   return result;
 
-  function build(row: RemoteBattlegroupServerStat, pod: MapFact | undefined, key: string) {
+  function build(row: RemoteBattlegroupServerStat, pod: MapFact | undefined) {
     const partition = row.partitionIndex;
+    // Both tables and their observation history use this identity. Even
+    // indistinguishable placeholders must not share a React key.
+    const identity =
+      partition != null
+        ? "map:" + partition
+        : "boot:" +
+          JSON.stringify([row.rawMap || row.map, row.dimension, pod?.reporter || row.serverName]);
+    const occurrence = keyCounts.get(identity) ?? 0;
+    keyCounts.set(identity, occurrence + 1);
+    const key = occurrence ? identity + ":" + occurrence : identity;
     const demand =
       partition == null
         ? undefined
@@ -239,7 +256,9 @@ export function sortMaps(maps: DashboardMap[], sort: SortKey, desc: boolean) {
     if (x == null || y == null) return Number(x == null) - Number(y == null);
     return (
       (desc ? -1 : 1) *
-      (typeof x === "number" ? x - Number(y) : x.localeCompare(String(y), undefined, { numeric: true }))
+      (typeof x === "number"
+        ? x - Number(y)
+        : x.localeCompare(String(y), undefined, { numeric: true }))
     );
   });
 }
